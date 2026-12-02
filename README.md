@@ -37,6 +37,21 @@ docker compose exec web python manage.py sync_geo
 docker compose exec web python manage.py sync_geo --dry-run
 ```
 
+IFRC GO only provides bounding rectangles, so `sync_geo` does not store real boundary shapes. Load those next.
+
+### `load_admin_boundaries` — Load real country and district boundaries
+
+Fills `AdminArea.geometry` for the country and the 32 districts/cities from the boundary files bundled in `apps/admin_areas/data/`. ARC rainfall cells are assigned to districts using these shapes. Run it once per environment, after `sync_geo`. It needs no network access or API key. Safe to re-run; it only needs re-running when the bundled files are updated.
+
+```bash
+docker compose exec web python manage.py load_admin_boundaries
+
+# Check every district gets a boundary without writing anything
+docker compose exec web python manage.py load_admin_boundaries --dry-run
+```
+
+Boundaries: OCHA Common Operational Dataset – Administrative Boundaries (COD-AB), Malawi, v02 (valid from 2023-04-05), via [HDX](https://data.humdata.org/dataset/cod-ab-mwi), CC BY-IGO. The bundled copies have coordinates rounded to 5 decimals (~1 m).
+
 ### `load_hdx_data` — Load HDX risk assessment datasets
 
 Fetches 6 HDX CSV datasets (demographics, vulnerability, flood exposure, etc.) from HEIGiT public storage and stores them in the database. Safe to re-run — existing records are updated in place.
