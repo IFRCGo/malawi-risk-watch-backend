@@ -1,6 +1,12 @@
 app:
   environment: staging
 
+  worker:
+    queueDefaults:
+      resources:
+        requests: { cpu: 100m, memory: 512Mi }
+        limits: { memory: 1Gi }
+
   env:
     # -- Frontend (IFRC GO)
     ADDITIONAL_TRUSTED_ORIGINS: "https://go-stage.ifrc.org"

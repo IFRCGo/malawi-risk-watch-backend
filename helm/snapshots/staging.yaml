@@ -337,10 +337,10 @@ spec:
             periodSeconds: 5
           resources:
             limits:
-              memory: 512Mi
+              memory: 1Gi
             requests:
               cpu: 100m
-              memory: 256Mi
+              memory: 512Mi
           envFrom:
             - secretRef:
                 name: malawi-risk-watch-secret
