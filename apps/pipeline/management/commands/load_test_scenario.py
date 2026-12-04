@@ -6,14 +6,21 @@ COG conversion, run metadata), so the resulting rows look like a real ingestion.
 
 Storyline, relative to the last ARC observation date L (= --end - 1):
 
-  * L-8  a small, isolated storm over the far north   -> marginal trigger, REJECTED
-  * L-5  a heavy storm over the Lower Shire (south)    -> trigger, CONFIRMED + SENT
-  * L    a heavy storm over the central lakeshore      -> trigger, PENDING_REVIEW
+  * L-8  a small, isolated storm over the far north   -> marginal trigger
+  * L-5  a heavy storm over the Lower Shire (south)    -> triggers over several days
+  * L    a heavy storm over the central lakeshore      -> trigger
+  * L+5  a storm over the Lower Shire still to come    -> forecast only (no ARC data yet)
+
+Trigger events: two earlier ones are already reviewed as history (the smallest
+REJECTED, the largest CONFIRMED + SENT with notification logs). All others,
+including the latest, are left PENDING_REVIEW for testers to confirm or reject
+in the admin review page, which runs the real notification task and sends
+real emails to the recipients.
 
 JBA forecasts see each storm coming ~6 days ahead with growing ensemble
-agreement, and keep forecasting flood impacts for a few days after it.
-The pending trigger is left for testers to review in the app, which runs the
-real notification task and sends real emails to the recipients.
+agreement, and keep forecasting flood impacts for a few days after it. The
+flood-prone districts (Lower Shire, lakeshore, Lake Chilwa) also flood on and
+off at a low level, so runs mix districts with and without impact.
 
 Only data inside the chosen window is touched. Admin areas must already be
 loaded (`./manage.py sync_geo`).
@@ -87,10 +94,22 @@ DEFAULT_RECIPIENTS = (
 )
 
 
+# Rainy-season flood severity (0-1) in districts that flood most years, independent of the storms.
+BASELINE_FLOODING = {
+    "MW311": 0.14,  # Nsanje (Lower Shire)
+    "MW310": 0.11,  # Chikwawa (Lower Shire)
+    "MW102": 0.08,  # Karonga (northern lakeshore)
+    "MW205": 0.07,  # Salima (central lakeshore)
+    "MW301": 0.06,  # Mangochi (southern lakeshore)
+    "MW309": 0.05,  # Phalombe (Lake Chilwa basin)
+}
+BASELINE_AGREEMENT = 0.75  # most ensemble members agree on standing seasonal flooding
+
+
 @dataclass(frozen=True)
 class Storm:
     name: str
-    peak_offset: int  # days before the last observation date
+    peak_offset: int  # days before the last observation date (negative: after it, forecast only)
     lat: float
     lon: float
     radius_deg: float  # spatial spread (1 sd) of the rain field
@@ -102,6 +121,8 @@ STORMS = (
     Storm("Northern lakeshore cells", 8, lat=-10.15, lon=34.05, radius_deg=0.15, peak_mm=150, duration_sd=0.6),
     Storm("Lower Shire storm", 5, lat=-16.45, lon=34.95, radius_deg=0.55, peak_mm=190, duration_sd=1.0),
     Storm("Central lakeshore storm", 0, lat=-13.70, lon=34.35, radius_deg=0.50, peak_mm=175, duration_sd=1.1),
+    # Still ahead of the last run date: ARC has not observed it, only the latest JBA forecasts see it.
+    Storm("Upcoming Lower Shire storm", -5, lat=-16.20, lon=35.05, radius_deg=0.55, peak_mm=170, duration_sd=1.2),
 )
 
 
@@ -271,6 +292,18 @@ class Command(BaseCommand):
             )
         return min(total, 1.0) if total >= 0.03 else 0.0
 
+    @staticmethod
+    def _baseline_flooding(district: District, target: date) -> float:
+        """Seasonal flooding (0-1) in flood-prone districts: comes and goes over a few days.
+
+        Each district has its own phase, so on any day some flood-prone districts are dry
+        (~40% of days each) while others carry low-level flooding.
+        """
+        severity = BASELINE_FLOODING.get(district.pcode, 0.0)
+        # Deterministic per target date, so every forecast of the same day roughly agrees.
+        wave = math.sin(target.toordinal() / 2.5 + district.id)
+        return severity * max(0.0, 0.3 + wave)
+
     def _forecast_skill(self, issue: date) -> dict[Storm, float]:
         """How confidently a forecast issued on `issue` sees each storm (0 before ~6 days ahead)."""
         skill = {}
@@ -358,7 +391,8 @@ class Command(BaseCommand):
             for lead in range(JBA_LEAD_DAYS):
                 target = issue + timedelta(days=lead)
                 values = np.zeros(JBA_ENSEMBLES)
-                intensity = self._flood_intensity(district, target)
+                baseline = self._baseline_flooding(district, target)
+                intensity = min(self._flood_intensity(district, target) + baseline, 1.0)
                 if intensity:
                     # Agreement grows as the storm gets closer; spread grows with lead time.
                     confidence = max(
@@ -371,6 +405,8 @@ class Command(BaseCommand):
                         default=0.0,
                     )
                     agreement = min(1.0, confidence * 2.5) if confidence else 0.0
+                    if baseline:
+                        agreement = max(agreement, BASELINE_AGREEMENT)
                     hits = self.rng.random(JBA_ENSEMBLES) < agreement
                     spread = self.rng.lognormal(0, 0.08 + 0.04 * lead, JBA_ENSEMBLES)
                     values = np.where(hits, district.exposure * intensity * spread, 0.0)
@@ -521,10 +557,13 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("  No ARC triggers in this window; widen it with --days."))
             return
 
+        # Keep two reviewed events as history and leave the rest for testers to confirm or reject.
+        # The latest event is always pending. Of the earlier ones, the smallest is the one a reviewer
+        # would plausibly have dismissed and the largest the one they would have confirmed and sent.
         latest = max(triggered)
-        # The smallest earlier event is the one a reviewer would plausibly dismiss.
-        earlier = [d for d in triggered if d != latest]
-        rejected = min(earlier, key=lambda d: len(triggered[d])) if len(earlier) > 1 else None
+        earlier = sorted((d for d in triggered if d != latest), key=lambda d: (len(triggered[d]), d))
+        rejected = earlier[0] if len(earlier) > 1 else None
+        sent = earlier[-1] if earlier else None
         reviewer = self._reviewer()
 
         for trigger_date, area_ids in sorted(triggered.items()):
@@ -537,12 +576,10 @@ class Command(BaseCommand):
                 affected_admin_areas=area_ids,
                 status=TriggerEventStatus.PENDING_REVIEW,
             )
-            if trigger_date == latest:
-                status = TriggerEventStatus.PENDING_REVIEW
-            elif trigger_date == rejected:
+            if trigger_date == rejected:
                 status = TriggerEventStatus.REJECTED
                 event.review_notes = "Isolated cells on the lakeshore; no corroborating reports or JBA flood signal."
-            else:
+            elif trigger_date == sent:
                 status = TriggerEventStatus.SENT
                 event.review_notes = "Confirmed against JBA forecast and district reports."
                 event.email_sent_at = self._at(run_date, ARC_RUN_TIME, timedelta(hours=10, minutes=1))
@@ -555,6 +592,8 @@ class Command(BaseCommand):
                             status=NotificationLog.Status.SENT,
                         )
                         NotificationLog.objects.filter(pk=log.pk).update(sent_at=event.email_sent_at)
+            else:
+                status = TriggerEventStatus.PENDING_REVIEW
 
             if status != TriggerEventStatus.PENDING_REVIEW:
                 event.reviewed_by = reviewer
