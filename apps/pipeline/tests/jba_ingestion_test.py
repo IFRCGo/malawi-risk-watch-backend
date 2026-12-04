@@ -10,8 +10,8 @@ import pytest
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
-from apps.pipeline.models import JBA_STUCK_AFTER, IngestionStatus, JbaIngestionRun
-from apps.pipeline.tasks import MAX_RETRIES, launch_jba_pipeline, run_jba_pipeline
+from apps.pipeline.models import JBA_MAX_ATTEMPTS, JBA_STUCK_AFTER, IngestionStatus, JbaIngestionRun
+from apps.pipeline.tasks import launch_jba_pipeline, run_jba_pipeline
 
 if typing.TYPE_CHECKING:
     from celery import Task
@@ -20,8 +20,15 @@ if typing.TYPE_CHECKING:
 DAY = date(2026, 1, 10)
 
 
-def _run(status: IngestionStatus, day: date = DAY, *, idle: timedelta = timedelta(0)) -> JbaIngestionRun:
-    run = JbaIngestionRun.objects.create(run_date=day, status=status)
+def _run(
+    status: IngestionStatus,
+    day: date = DAY,
+    *,
+    idle: timedelta = timedelta(0),
+    attempts: int = 0,
+    error_log: dict | None = None,
+) -> JbaIngestionRun:
+    run = JbaIngestionRun.objects.create(run_date=day, status=status, attempts=attempts, error_log=error_log)
     if idle:
         JbaIngestionRun.objects.filter(pk=run.pk).update(updated_at=timezone.now() - idle)
         run.refresh_from_db()
@@ -76,15 +83,14 @@ def test_launch_leaves_an_existing_run_alone(queued: mock.MagicMock, status: Ing
 
 @pytest.mark.django_db
 def test_launch_reruns_a_failed_day_on_the_same_row(queued: mock.MagicMock):
-    run = _run(IngestionStatus.FAILED)
-    run.error_log = {"type": "OSError", "message": "boom"}
-    run.save()
+    run = _run(IngestionStatus.FAILED, attempts=JBA_MAX_ATTEMPTS, error_log={"type": "OSError", "attempt": 4})
 
     launch_jba_pipeline(DAY.isoformat())
 
     run.refresh_from_db()
     assert run.status == IngestionStatus.PENDING
     assert run.error_log is None
+    assert run.attempts == 0  # a fresh attempt budget
     assert JbaIngestionRun.objects.filter(run_date=DAY).count() == 1
     queued.assert_called_once_with(run.pk)
 
@@ -100,16 +106,18 @@ def test_run_task_is_requeued_when_its_worker_dies():
 
 
 @pytest.mark.django_db
-def test_run_skips_a_run_that_already_succeeded():
-    """A redelivery after the worker died between commit and ack must not re-ingest."""
-    run = _run(IngestionStatus.SUCCESS)
+@pytest.mark.parametrize("status", [IngestionStatus.SUCCESS, IngestionStatus.FAILED])
+def test_run_skips_a_stale_delivery_for_a_finished_run(status: IngestionStatus):
+    """E.g. a redelivery after the worker died between commit and ack must not re-ingest."""
+    run = _run(status, attempts=1)
 
     with mock.patch("apps.pipeline.tasks.JBAPipeline") as pipeline:
         _execute(run.pk)
 
     pipeline.assert_not_called()
     run.refresh_from_db()
-    assert run.status == IngestionStatus.SUCCESS
+    assert run.status == status
+    assert run.attempts == 1
 
 
 @pytest.mark.django_db
@@ -132,6 +140,7 @@ def test_run_records_each_failed_attempt_and_retries():
     run.refresh_from_db()
     assert run.status == IngestionStatus.SUCCESS
     assert pipeline.return_value.run.call_count == 2
+    assert run.attempts == 2
     # The failed first attempt stays visible on the successful run.
     assert run.error_log is not None
     assert run.error_log["type"] == "FileNotFoundError"
@@ -149,13 +158,67 @@ def test_run_fails_after_the_last_retry_with_the_error_saved():
         result = _execute(run.pk)
 
     assert result.failed()
-    assert pipeline.return_value.run.call_count == MAX_RETRIES + 1
+    assert pipeline.return_value.run.call_count == JBA_MAX_ATTEMPTS
     run.refresh_from_db()
     assert run.status == IngestionStatus.FAILED
     assert run.error_log is not None
     assert run.error_log["type"] == "TimeoutError"
     assert run.error_log["message"] == "TimeoutError()"  # falls back to repr when str() is empty
-    assert run.error_log["attempt"] == MAX_RETRIES + 1
+    assert run.error_log["attempt"] == JBA_MAX_ATTEMPTS
+    assert run.error_log["final"] is True
+
+
+@pytest.mark.django_db
+def test_a_redelivery_after_the_worker_died_records_it_and_continues():
+    # Attempt 2 started (attempts=2) but only attempt 1 recorded an error: attempt 2's worker died.
+    run = _run(IngestionStatus.RUNNING, attempts=2, error_log={"type": "OSError", "attempt": 1, "final": False})
+
+    with mock.patch("apps.pipeline.tasks.JBAPipeline") as pipeline:
+        pipeline.return_value.run.side_effect = _succeed(run.pk)
+        _execute(run.pk)
+
+    pipeline.return_value.run.assert_called_once()
+    run.refresh_from_db()
+    assert run.status == IngestionStatus.SUCCESS
+    assert run.attempts == 3
+    assert run.error_log is not None
+    assert run.error_log["type"] == "WorkerLostError"
+    assert run.error_log["attempt"] == 2
+    assert run.error_log["final"] is False
+
+
+@pytest.mark.django_db
+def test_a_redelivery_after_the_worker_died_on_the_last_attempt_fails_the_run():
+    run = _run(IngestionStatus.RUNNING, attempts=JBA_MAX_ATTEMPTS)
+
+    with mock.patch("apps.pipeline.tasks.JBAPipeline") as pipeline:
+        _execute(run.pk)
+
+    pipeline.assert_not_called()
+    run.refresh_from_db()
+    assert run.status == IngestionStatus.FAILED
+    assert run.attempts == JBA_MAX_ATTEMPTS
+    assert run.error_log is not None
+    assert run.error_log["type"] == "WorkerLostError"
+    assert run.error_log["attempt"] == JBA_MAX_ATTEMPTS
+    assert run.error_log["final"] is True
+
+
+@pytest.mark.django_db
+def test_redeliveries_and_retries_share_one_attempt_budget():
+    # Attempts 1-2 died with their workers; 3 and 4 raise. The run fails after attempt 4, not 3 retries later.
+    run = _run(IngestionStatus.RUNNING, attempts=2)
+
+    with mock.patch("apps.pipeline.tasks.JBAPipeline") as pipeline:
+        pipeline.return_value.run.side_effect = OSError("connection reset")
+        _execute(run.pk)
+
+    assert pipeline.return_value.run.call_count == JBA_MAX_ATTEMPTS - 2
+    run.refresh_from_db()
+    assert run.status == IngestionStatus.FAILED
+    assert run.attempts == JBA_MAX_ATTEMPTS
+    assert run.error_log is not None
+    assert run.error_log["type"] == "OSError"
     assert run.error_log["final"] is True
 
 

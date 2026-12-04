@@ -7,9 +7,14 @@ from django.utils import timezone
 
 from apps.pipeline.extraction.arc.pipeline import ArcPipeline
 from apps.pipeline.extraction.jba.pipeline import JBAPipeline
-from apps.pipeline.models import ArcIngestionRun, IngestionStatus, JbaIngestionRun
+from apps.pipeline.models import JBA_MAX_ATTEMPTS, ArcIngestionRun, IngestionStatus, JbaIngestionRun
 
 logger = logging.getLogger(__name__)
+
+
+class WorkerLostError(Exception):
+    """Recorded for an attempt whose worker process died before it could record anything."""
+
 
 # Retry policy shared by both pipelines
 MAX_RETRIES = 3
@@ -27,9 +32,10 @@ def retry_countdown(retries: int) -> int:
 
 @shared_task(
     bind=True,
-    max_retries=MAX_RETRIES,
+    max_retries=JBA_MAX_ATTEMPTS - 1,
     # Acknowledge only after the task finishes, and requeue it if the worker process dies (OOM, pod
     # restart). Otherwise a killed worker loses the task and leaves the run RUNNING forever.
+    # Redeliveries are not limited by Celery, so the run's own attempt count caps them.
     acks_late=True,
     reject_on_worker_lost=True,
 )
@@ -40,29 +46,44 @@ def run_jba_pipeline(self, jba_ingestion_run_id: int) -> None:
         logger.error("JbaIngestionRun %s not found, aborting", jba_ingestion_run_id)
         return
 
-    if ingestion_run.status == IngestionStatus.SUCCESS:
-        # A redelivery after the worker died between commit and ack; running again would hit the unique constraints.
-        logger.info("JbaIngestionRun %s already succeeded, skipping", jba_ingestion_run_id)
+    if ingestion_run.status in (IngestionStatus.SUCCESS, IngestionStatus.FAILED):
+        # A stale delivery: re-runs always reset the run to PENDING first. Running a succeeded
+        # run again would also hit the file/impact unique constraints.
+        logger.info("JbaIngestionRun %s is already %s, skipping", jba_ingestion_run_id, ingestion_run.status)
         return
 
-    ingestion_run.set_status(IngestionStatus.RUNNING)
+    if ingestion_run.last_attempt_died():
+        died = WorkerLostError(f"Worker died during attempt {ingestion_run.attempts}; the task was redelivered")
+        out_of_attempts = ingestion_run.attempts >= JBA_MAX_ATTEMPTS
+        ingestion_run.record_error(died, attempt=ingestion_run.attempts, final=out_of_attempts)
+        if out_of_attempts:
+            logger.error(
+                "JbaIngestionRun %s: worker died on all %s attempts, marked FAILED",
+                jba_ingestion_run_id,
+                JBA_MAX_ATTEMPTS,
+            )
+            return
+        logger.warning("JbaIngestionRun %s: %s", jba_ingestion_run_id, died)
+
+    ingestion_run.start_attempt()
+    attempt = ingestion_run.attempts
 
     try:
         pipeline = JBAPipeline(jba_ingestion_run=ingestion_run)
         # pipeline.run() commits files/impacts + SUCCESS status atomically; no set_status here.
         pipeline.run()
     except Exception as exc:
-        logger.exception("Pipeline failed for run_id=%s", jba_ingestion_run_id)
+        logger.exception("Pipeline failed for run_id=%s (attempt %s)", jba_ingestion_run_id, attempt)
         ingestion_run.refresh_from_db(fields=["status"])
         if ingestion_run.status == IngestionStatus.SUCCESS:
             # Another delivery of this run (e.g. a --retry-stuck re-queue) committed first; keep its result.
             logger.warning("JbaIngestionRun %s succeeded in another attempt, dropping this one", jba_ingestion_run_id)
             return
-        final = self.request.retries >= self.max_retries
-        ingestion_run.record_error(exc, attempt=self.request.retries + 1, final=final)
+        final = attempt >= JBA_MAX_ATTEMPTS
+        ingestion_run.record_error(exc, attempt=attempt, final=final)
         if final:
             raise
-        raise self.retry(exc=exc, countdown=retry_countdown(self.request.retries)) from exc
+        raise self.retry(exc=exc, countdown=retry_countdown(attempt - 1)) from exc
 
 
 @shared_task

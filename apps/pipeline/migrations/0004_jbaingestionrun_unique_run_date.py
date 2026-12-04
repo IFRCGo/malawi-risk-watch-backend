@@ -25,4 +25,9 @@ class Migration(migrations.Migration):
             field=models.DateTimeField(auto_now=True),
         ),
         migrations.RunPython(backfill_updated_at, migrations.RunPython.noop),
+        migrations.AddField(
+            model_name="jbaingestionrun",
+            name="attempts",
+            field=models.PositiveSmallIntegerField(default=0),
+        ),
     ]
