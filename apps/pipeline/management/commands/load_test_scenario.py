@@ -391,9 +391,9 @@ class Command(BaseCommand):
             for lead in range(JBA_LEAD_DAYS):
                 target = issue + timedelta(days=lead)
                 values = np.zeros(JBA_ENSEMBLES)
+                storm_intensity = self._flood_intensity(district, target)
                 baseline = self._baseline_flooding(district, target)
-                intensity = min(self._flood_intensity(district, target) + baseline, 1.0)
-                if intensity:
+                if storm_intensity or baseline:
                     # Agreement grows as the storm gets closer; spread grows with lead time.
                     confidence = max(
                         (
@@ -405,11 +405,17 @@ class Command(BaseCommand):
                         default=0.0,
                     )
                     agreement = min(1.0, confidence * 2.5) if confidence else 0.0
-                    if baseline:
-                        agreement = max(agreement, BASELINE_AGREEMENT)
-                    hits = self.rng.random(JBA_ENSEMBLES) < agreement
+                    storm_hits = self.rng.random(JBA_ENSEMBLES) < agreement
                     spread = self.rng.lognormal(0, 0.08 + 0.04 * lead, JBA_ENSEMBLES)
-                    values = np.where(hits, district.exposure * intensity * spread, 0.0)
+                    # Seasonal flooding is drawn separately with its own agreement, so it never lends
+                    # its members to a storm the forecast cannot see yet.
+                    base_hits = (
+                        self.rng.random(JBA_ENSEMBLES) < BASELINE_AGREEMENT
+                        if baseline
+                        else np.zeros(JBA_ENSEMBLES, dtype=bool)
+                    )
+                    severity = np.minimum(storm_hits * storm_intensity + base_hits * baseline, 1.0)
+                    values = district.exposure * severity * spread
                     values[values < 20] = 0.0
                 members[(district.pcode, target)] = values
         return members
