@@ -1,7 +1,9 @@
 import typing
+from datetime import datetime, timedelta
 
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.utils import timezone
 from django_stubs_ext.db.models.manager import RelatedManager
 
 # ---------------------------------------------------------------------------
@@ -40,13 +42,20 @@ class HdxFileType(models.TextChoices):
 # JBA ingestion
 # ---------------------------------------------------------------------------
 
+# A live run changes status at least this often: each attempt is capped by the 35 min Celery
+# time limit and each retry wait by ~50 min, so 2 h without a change means the worker died.
+JBA_STUCK_AFTER = timedelta(hours=2)
+# Attempts per run, however each one ends: an error (then a Celery retry) or the worker dying
+# (then a redelivery). The run is marked FAILED once they are used up.
+JBA_MAX_ATTEMPTS = 4
+
 
 class JbaIngestionRun(models.Model):
     """Tracks each daily JBA fetch job."""
 
     Status = IngestionStatus  # convenience alias
 
-    run_date = models.DateField()
+    run_date = models.DateField(unique=True)
     forecast_issue_time = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=20,
@@ -59,6 +68,11 @@ class JbaIngestionRun(models.Model):
     error_log = models.JSONField(null=True, blank=True)
     started_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    # Last status change. A PENDING/RUNNING run that has not changed for a long time is stuck.
+    updated_at = models.DateTimeField(auto_now=True)
+    # Attempts started since the run was (re)queued, counted by the task itself because Celery does
+    # not count redeliveries after a worker dies.
+    attempts = models.PositiveSmallIntegerField(default=0)
 
     id: int
     # reverse relation type hints
@@ -75,7 +89,46 @@ class JbaIngestionRun(models.Model):
 
     def set_status(self, status: IngestionStatus):
         self.status = status
-        update_fields = ["status"]
+        update_fields = ["status", "updated_at"]
+        self.save(update_fields=update_fields)
+
+    def is_stuck(self, now: datetime | None = None) -> bool:
+        """True when the run is PENDING/RUNNING but its status has not changed for JBA_STUCK_AFTER."""
+        if self.status not in (IngestionStatus.PENDING, IngestionStatus.RUNNING):
+            return False
+        return (now or timezone.now()) - self.updated_at > JBA_STUCK_AFTER
+
+    def requeue(self) -> None:
+        """Reset the run to PENDING with a fresh attempt budget; the caller queues the task."""
+        self.status = IngestionStatus.PENDING
+        self.error_log = None
+        self.attempts = 0
+        self.save(update_fields=["status", "error_log", "attempts", "updated_at"])
+
+    def last_attempt_died(self) -> bool:
+        """True when an attempt was started but recorded no outcome, i.e. its worker died."""
+        recorded = self.error_log.get("attempt") if isinstance(self.error_log, dict) else None
+        return self.attempts > 0 and recorded != self.attempts
+
+    def start_attempt(self) -> None:
+        """Mark the run RUNNING and count the attempt."""
+        self.status = IngestionStatus.RUNNING
+        self.attempts += 1
+        self.save(update_fields=["status", "attempts", "updated_at"])
+
+    def record_error(self, exc: BaseException, *, attempt: int, final: bool) -> None:
+        """Save the latest attempt's error. The status becomes FAILED only on the final attempt."""
+        self.error_log = {
+            "type": type(exc).__name__,
+            "message": (str(exc) or repr(exc))[:2000],
+            "attempt": attempt,
+            "final": final,
+            "at": timezone.now().isoformat(),
+        }
+        update_fields = ["error_log", "updated_at"]
+        if final:
+            self.status = IngestionStatus.FAILED
+            update_fields.append("status")
         self.save(update_fields=update_fields)
 
 
