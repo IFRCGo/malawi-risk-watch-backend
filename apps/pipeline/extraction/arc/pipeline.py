@@ -288,7 +288,7 @@ class ArcPipeline:
         unique_coords: list[tuple[float, float]] = df.select(["latitude", "longitude"]).unique().rows()
         coord_map = resolve_admin_areas(unique_coords, target_level=target_level)
 
-        # Explode: one row per (coord, admin_area_id) pair
+        # One row per resolved coord (each cell maps to a single admin area)
         lookup_rows = [
             {"latitude": lat, "longitude": lon, "admin_area_id": admin_id}
             for (lat, lon), admin_ids in coord_map.items()
@@ -308,7 +308,7 @@ class ArcPipeline:
             },
         )
 
-        # One row can now join to multiple admin areas
+        # Unresolved cells (outside Malawi's boundaries) get a null admin_area_id
         df = df.join(lookup, on=["latitude", "longitude"], how="left")
 
         unresolved = df["admin_area_id"].null_count()

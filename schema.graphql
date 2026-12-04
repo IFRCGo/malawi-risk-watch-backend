@@ -16,8 +16,9 @@ External join keys:
     ifrc_id  — IFRC GO integer id; used as the upsert key during
                sync_geo. Null for levels 3–4 which come from HDX.
 
-PostGIS column added via RunSQL in the initial migration (not mapped as a Django field):
-    geometry  — GEOMETRY(MultiPolygon, 4326)  full boundary polygon
+geometry — real boundary (MultiPolygon, EPSG:4326) loaded from the OCHA
+           COD-AB dataset on HDX by ``load_admin_boundaries``. Used to
+           resolve points to admin areas; bbox is only a rough envelope.
 
 bbox and centroid are stored as raw GeoJSON dicts (JSONField).
 """
@@ -53,8 +54,9 @@ External join keys:
     ifrc_id  — IFRC GO integer id; used as the upsert key during
                sync_geo. Null for levels 3–4 which come from HDX.
 
-PostGIS column added via RunSQL in the initial migration (not mapped as a Django field):
-    geometry  — GEOMETRY(MultiPolygon, 4326)  full boundary polygon
+geometry — real boundary (MultiPolygon, EPSG:4326) loaded from the OCHA
+           COD-AB dataset on HDX by ``load_admin_boundaries``. Used to
+           resolve points to admin areas; bbox is only a rough envelope.
 
 bbox and centroid are stored as raw GeoJSON dicts (JSONField).
 """

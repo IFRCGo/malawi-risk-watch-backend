@@ -1,5 +1,6 @@
 import typing
 
+from django.contrib.gis.db import models as gis_models
 from django.db import models
 from django_stubs_ext.db.models.manager import RelatedManager
 
@@ -20,8 +21,9 @@ class AdminArea(models.Model):
         ifrc_id  — IFRC GO integer id; used as the upsert key during
                    sync_geo. Null for levels 3–4 which come from HDX.
 
-    PostGIS column added via RunSQL in the initial migration (not mapped as a Django field):
-        geometry  — GEOMETRY(MultiPolygon, 4326)  full boundary polygon
+    geometry — real boundary (MultiPolygon, EPSG:4326) loaded from the OCHA
+               COD-AB dataset on HDX by ``load_admin_boundaries``. Used to
+               resolve points to admin areas; bbox is only a rough envelope.
 
     bbox and centroid are stored as raw GeoJSON dicts (JSONField).
     """
@@ -40,6 +42,7 @@ class AdminArea(models.Model):
     country_iso = models.CharField(max_length=10, default="MWI")
     bbox = models.JSONField(null=True, blank=True)
     centroid = models.JSONField(null=True, blank=True)
+    geometry = gis_models.MultiPolygonField(srid=4326, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
