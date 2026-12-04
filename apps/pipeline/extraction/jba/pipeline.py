@@ -1,6 +1,7 @@
 import io
 import logging
 import re
+import socket
 import zipfile
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -18,6 +19,12 @@ from apps.pipeline.cog import convert_to_cog_bytes_from_bytes
 from apps.pipeline.models import FloodForecastFile, FloodForecastImpact, IngestionStatus, JbaIngestionRun
 
 logger = logging.getLogger(__name__)
+
+# Without these, a JBA server that stops responding hangs the task until Celery's hard time limit
+# kills the worker process, which skips the task's error handling and leaves the run RUNNING.
+SFTP_CONNECT_TIMEOUT = 30  # TCP connect, seconds
+SFTP_HANDSHAKE_TIMEOUT = 30  # SSH banner, key exchange and auth, seconds each
+SFTP_IO_TIMEOUT = 120  # longest wait for any single SFTP reply (listdir, read chunk), seconds
 
 
 class JBAPipeline:
@@ -41,7 +48,11 @@ class JBAPipeline:
         transport = None
         sftp = None
         try:
-            transport = paramiko.Transport((sftp_url, sftp_port))
+            sock = socket.create_connection((sftp_url, sftp_port), timeout=SFTP_CONNECT_TIMEOUT)
+            transport = paramiko.Transport(sock)
+            transport.banner_timeout = SFTP_HANDSHAKE_TIMEOUT
+            transport.handshake_timeout = SFTP_HANDSHAKE_TIMEOUT
+            transport.auth_timeout = SFTP_HANDSHAKE_TIMEOUT
             transport.connect(
                 username=settings.JBA_SFTP_USERNAME,
                 password=settings.JBA_SFTP_PASSWORD,
@@ -49,6 +60,10 @@ class JBAPipeline:
             sftp = paramiko.SFTPClient.from_transport(transport)
             if sftp is None:
                 raise RuntimeError("Failed to create SFTP client")
+            # Every SFTP request waits on this channel, so a stalled server raises socket.timeout.
+            channel = sftp.get_channel()
+            if channel is not None:
+                channel.settimeout(SFTP_IO_TIMEOUT)
 
             yield sftp
 
@@ -326,7 +341,7 @@ class JBAPipeline:
         run.completed_at = timezone.now()
         run.status = IngestionStatus.SUCCESS
 
-        update_fields = ["files_processed", "forecast_issue_time", "completed_at", "status"]
+        update_fields = ["files_processed", "forecast_issue_time", "completed_at", "status", "updated_at"]
         if self._csv_file is not None:
             csv_filename, csv_bytes = self._csv_file
             run.csv.save(csv_filename, ContentFile(csv_bytes), save=False)
