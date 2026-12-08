@@ -31,13 +31,6 @@ class TriggerEventStatus(models.TextChoices):
     SEND_FAILED = "send_failed", "Send Failed"
 
 
-class HdxFileType(models.TextChoices):
-    """File format of an HDX reference dataset."""
-
-    GEOJSON = "geojson", "GeoJSON"
-    CSV = "csv", "CSV"
-
-
 # ---------------------------------------------------------------------------
 # JBA ingestion
 # ---------------------------------------------------------------------------
@@ -364,39 +357,133 @@ class ArcTriggerEvent(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# HDX reference datasets
+# Map datasets: values per district or per grid cell
 # ---------------------------------------------------------------------------
 
 
-class HdxDataset(models.Model):
-    """Reference data manually loaded from HDX.
+class DatasetKind(models.TextChoices):
+    """What a dataset's file holds, which decides how clients can show it."""
 
-    Small structured data is stored inline in the data JSONB field;
-    larger files are stored in Azure Blob and referenced by file_blob_url.
+    DISTRICT_TABLE = "district_table", "District table"
+    GRID_CELLS = "grid_cells", "Grid cells"
+
+
+class DatasetValueType(models.TextChoices):
+    """What a metric's values are: counts can be sized (bubbles), rates and indices only shaded."""
+
+    COUNT = "count", "Count"
+    PERCENT = "percent", "Percent"
+    INDEX = "index", "Index"
+
+
+class GridShape(models.TextChoices):
+    """Shape of the cells a grid-cells dataset is binned into."""
+
+    HEXAGON = "hexagon", "Hexagon"
+    SQUARE = "square", "Square"
+
+
+class Dataset(models.Model):
+    """A map dataset, described well enough that clients can offer it without fetching it.
+
+    The list of datasets carries what each one is and how its values read. The
+    data itself is a file fetched only when the dataset is shown:
+
+    - district table: one CSV, a row per district keyed by ``join_column``, a
+      column per metric (``load_hdx_data``);
+    - grid cells: one GeoJSON per grid, a polygon per cell with the metric's
+      value and the cell's point ``count`` (``load_gridded_layers``).
     """
 
-    FileType = HdxFileType  # convenience alias
+    Kind = DatasetKind  # convenience alias
 
-    dataset_name = models.TextField()
-    hdx_url = models.TextField(null=True, blank=True)
-    description = models.TextField(null=True, blank=True)
-    file_type = models.CharField(max_length=10, choices=HdxFileType.choices)
-    file = models.FileField(upload_to="hdx/", null=True, blank=True)
-    data = models.JSONField(null=True, blank=True)
-    loaded_by = models.ForeignKey(
-        "users.User",
+    key = models.SlugField(unique=True, help_text="Stable identifier set by the loader.")
+    title = models.TextField()
+    description = models.TextField(blank=True)
+    source_url = models.URLField(blank=True, help_text="Where the data comes from, e.g. its HDX page.")
+    kind = models.CharField(max_length=20, choices=DatasetKind.choices)
+    file = models.FileField(upload_to="datasets/", null=True, blank=True, help_text="District tables: the CSV.")
+    join_column = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="District tables: column holding the district P-code.",
+    )
+    count_label = models.TextField(blank=True, help_text="Grid cells: what a cell's count counts, e.g. 'Households'.")
+    admin_area = models.ForeignKey(
+        "admin_areas.AdminArea",
         null=True,
         blank=True,
         on_delete=models.PROTECT,
-        related_name="loaded_datasets",
+        related_name="datasets",
+        help_text="Grid cells: area the points were clipped to.",
     )
-    loaded_at = models.DateTimeField(auto_now_add=True)
+    data_updated_at = models.DateTimeField(
+        help_text="When the data was produced (grid cells) or last loaded (district tables).",
+    )
+
+    # reverse relation type hints
+    metrics: typing.ClassVar[RelatedManager["DatasetMetric"]]
+    grids: typing.ClassVar[RelatedManager["DatasetGrid"]]
 
     class Meta:
-        verbose_name = "HDX Dataset"
-        verbose_name_plural = "HDX Datasets"
-        ordering = ["-loaded_at"]
+        verbose_name = "Dataset"
+        verbose_name_plural = "Datasets"
+        ordering = ["title"]
 
     @typing.override
     def __str__(self) -> str:
-        return self.dataset_name
+        return self.title
+
+
+class DatasetMetric(models.Model):
+    """One value a dataset offers: a CSV column, or the ``value`` of every grid cell."""
+
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="metrics")
+    column = models.CharField(max_length=100, help_text="CSV column, or the GeoJSON property for grid cells.")
+    label = models.TextField()
+    value_type = models.CharField(max_length=10, choices=DatasetValueType.choices)
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Dataset Metric"
+        verbose_name_plural = "Dataset Metrics"
+        ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(fields=["dataset", "column"], name="unique_metric_per_dataset"),
+        ]
+
+    @typing.override
+    def __str__(self) -> str:
+        return self.label
+
+
+class DatasetGrid(models.Model):
+    """One binning of a grid-cells dataset: a cell shape and size, with its own file.
+
+    ``size_km`` is the side of a square with the same area as one cell, for both
+    shapes, so a 2 km hexagon and a 2 km square both cover 4 km².
+    """
+
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="grids")
+    shape = models.CharField(max_length=10, choices=GridShape.choices)
+    size_km = models.FloatField(help_text="Side of a square with the same area as one cell.")
+    min_count = models.PositiveIntegerField(help_text="Cells with fewer points than this were dropped.")
+    count = models.PositiveIntegerField(help_text="Points counted in the kept cells.")
+    suppressed_count = models.PositiveIntegerField(help_text="Points in cells below the minimum.")
+    file = models.FileField(upload_to="datasets/", help_text="GeoJSON, a polygon per cell.")
+
+    class Meta:
+        verbose_name = "Dataset Grid"
+        verbose_name_plural = "Dataset Grids"
+        ordering = ["size_km", "shape"]
+        constraints = [
+            models.UniqueConstraint(fields=["dataset", "shape", "size_km"], name="unique_grid_per_dataset"),
+        ]
+
+    @typing.override
+    def __str__(self) -> str:
+        return f"{self.size_km:g} km {self.shape}"
+
+    @property
+    def cell_area_km2(self) -> float:
+        return self.size_km**2

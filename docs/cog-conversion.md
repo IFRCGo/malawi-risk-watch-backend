@@ -128,4 +128,4 @@ Key points:
 | Dev | `RangeRequestMiddleware` in `utils/middleware.py` (active when `DEBUG=True`) |
 | Prod | Azure Blob Storage handles range requests natively |
 
-The GraphQL `tiff` field on `FloodForecastFileType` returns a `DjangoFileType` object with `name`, `size`, and `url`. The `url` is what Mapbox/MapLibre uses to fetch the COG.
+The GraphQL `tiff` field on `FloodForecastFileType` returns a `FileType` object with `name` and `url`. The `url` is always absolute (local storage paths are resolved against the request's host), and it is what Mapbox/MapLibre uses to fetch the COG.

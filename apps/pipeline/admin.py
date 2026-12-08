@@ -15,9 +15,11 @@ from .models import (
     ArcIngestionRun,
     ArcRainfallObservation,
     ArcTriggerEvent,
+    Dataset,
+    DatasetGrid,
+    DatasetMetric,
     FloodForecastFile,
     FloodForecastImpact,
-    HdxDataset,
     JbaIngestionRun,
     TriggerEventStatus,
 )
@@ -145,8 +147,41 @@ class ArcTriggerEventAdmin(admin.ModelAdmin):
         return TemplateResponse(request, "admin/pipeline/arctriggerevent/review.html", context)
 
 
-@admin.register(HdxDataset)
-class HdxDatasetAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
-    list_display = ["dataset_name", "file_type", "loaded_by", "loaded_at"]
-    list_filter = ["file_type"]
-    ordering = ["-loaded_at"]
+class DatasetMetricInline(admin.TabularInline):
+    model = DatasetMetric
+    extra = 0
+    can_delete = False
+    readonly_fields = ["column", "label", "value_type", "position"]
+
+    @typing.override
+    def has_add_permission(self, request: HttpRequest, obj: Dataset | None = None) -> bool:
+        return False
+
+
+class DatasetGridInline(admin.TabularInline):
+    model = DatasetGrid
+    extra = 0
+    can_delete = False
+    readonly_fields = ["shape", "size_km", "min_count", "count", "suppressed_count", "file"]
+
+    @typing.override
+    def has_add_permission(self, request: HttpRequest, obj: Dataset | None = None) -> bool:
+        return False
+
+
+@admin.register(Dataset)
+class DatasetAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+    """Read-only: datasets are written by load_hdx_data and load_gridded_layers."""
+
+    list_display = ["title", "key", "kind", "data_updated_at"]
+    list_filter = ["kind"]
+    ordering = ["title"]
+    inlines = [DatasetMetricInline, DatasetGridInline]
+
+    @typing.override
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    @typing.override
+    def has_change_permission(self, request: HttpRequest, obj: Dataset | None = None) -> bool:
+        return False
