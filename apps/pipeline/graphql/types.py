@@ -10,13 +10,19 @@ from apps.pipeline.models import (
     ArcIngestionRun,
     ArcRainfallObservation,
     ArcTriggerEvent,
+    Dataset,
+    DatasetGrid,
+    DatasetKind,
+    DatasetMetric,
+    DatasetValueType,
     FloodForecastFile,
     FloodForecastImpact,
-    HdxDataset,
+    GridShape,
     IngestionStatus,
     JbaIngestionRun,
 )
 from apps.users.graphql.types import UserType
+from main.graphql.types import FileType
 
 
 # Kept generic so the optimizer can still resolve NodeType; the "OffsetPaginated" name
@@ -48,7 +54,7 @@ class JbaIngestionRunType:
     files_expected: strawberry.auto
     files_processed: strawberry.auto
     # Single CSV covering all lead times for this run
-    csv: strawberry.auto
+    csv: FileType | None
     error_log: strawberry.auto
     started_at: strawberry.auto
     completed_at: strawberry.auto
@@ -60,7 +66,7 @@ class FloodForecastFileType:
     ingestion_run_id: strawberry.ID | None
     forecast_issue_date: strawberry.auto
     forecast_target_date: strawberry.auto
-    tiff: strawberry.auto
+    tiff: FileType
     original_filename: strawberry.auto
     file_size_bytes: strawberry.auto
     created_at: strawberry.auto
@@ -107,7 +113,7 @@ class ArcIngestionRunType:
     status: strawberry.auto
     rows_expected: strawberry.auto
     rows_processed: strawberry.auto
-    source_csv: strawberry.auto
+    source_csv: FileType | None
     error_log: strawberry.auto
     started_at: strawberry.auto
     completed_at: strawberry.auto
@@ -144,19 +150,45 @@ class ArcTriggerEventType:
 
 
 # ---------------------------------------------------------------------------
-# HDX
+# Map datasets
 # ---------------------------------------------------------------------------
 
 
-@strawberry_django.type(HdxDataset)
-class HdxDatasetType:
+@strawberry_django.type(DatasetMetric)
+class DatasetMetricType:
     id: strawberry.ID
-    dataset_name: strawberry.auto
-    hdx_url: strawberry.auto
+    column: strawberry.auto
+    label: strawberry.auto
+    value_type: DatasetValueType
+
+
+@strawberry_django.type(DatasetGrid)
+class DatasetGridType:
+    id: strawberry.ID
+    shape: GridShape
+    size_km: strawberry.auto
+    min_count: strawberry.auto
+    count: strawberry.auto
+    suppressed_count: strawberry.auto
+    file: FileType
+
+    @strawberry_django.field(only=["size_km"], description="Area of one cell (size_km squared).")
+    def cell_area_km2(self, root: strawberry.Parent[DatasetGrid]) -> float:
+        return root.cell_area_km2
+
+
+@strawberry_django.type(Dataset)
+class DatasetType:
+    id: strawberry.ID
+    key: strawberry.auto
+    title: strawberry.auto
     description: strawberry.auto
-    file_type: strawberry.auto
-    file: strawberry.auto
-    data: strawberry.auto
-    loaded_by_id: strawberry.ID | None
-    loaded_by: UserType | None
-    loaded_at: strawberry.auto
+    source_url: strawberry.auto
+    kind: DatasetKind
+    file: FileType | None
+    join_column: strawberry.auto
+    count_label: strawberry.auto
+    admin_area: AdminAreaType | None
+    data_updated_at: strawberry.auto
+    metrics: list[DatasetMetricType]
+    grids: list[DatasetGridType]

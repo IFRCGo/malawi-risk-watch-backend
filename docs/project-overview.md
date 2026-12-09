@@ -295,7 +295,7 @@ MRCS admin downloads dataset from HDX
         │
         └─ Large files: uploaded to storage
               Metadata (name, source URL, file type, who loaded it)
-              recorded in HdxDataset table
+              recorded as a district-table Dataset (see ifrc-go-queries.md)
 ```
 
 ### Dataset types supported

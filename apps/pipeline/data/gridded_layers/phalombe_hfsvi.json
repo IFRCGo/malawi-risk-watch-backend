@@ -1,0 +1,19 @@
+{
+    "key": "phalombe-hfsvi",
+    "title": "Household food security vulnerability (HFSVI), Phalombe",
+    "description": "Household Food Security Vulnerability Index from the Unified Beneficiary Registry (UBR) output of 2026-06-01. Higher values mean more vulnerable households.",
+    "admin_area": "MW309",
+    "columns": {
+        "latitude": "gps_latitude",
+        "longitude": "gps_longitude",
+        "value": "HFSVI"
+    },
+    "value_label": "Average HFSVI",
+    "value_type": "index",
+    "count_label": "Households",
+    "min_count": 10,
+    "grids": [
+        { "shape": "hexagon", "size_km": 2 },
+        { "shape": "square", "size_km": 2 }
+    ]
+}

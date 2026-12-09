@@ -136,3 +136,6 @@ node_modules
 .claude/
 
 CLAUDE.md
+
+# Raw point data for gridded layers (e.g. UBR household rows with GPS): load it, never commit it
+dummy/UBR_*

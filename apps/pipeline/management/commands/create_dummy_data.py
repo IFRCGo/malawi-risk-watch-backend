@@ -34,7 +34,6 @@ from apps.pipeline.models import (
     ArcTriggerEvent,
     FloodForecastFile,
     FloodForecastImpact,
-    HdxDataset,
     IngestionStatus,
     JbaIngestionRun,
     TriggerEventStatus,
@@ -128,7 +127,6 @@ class Command(BaseCommand):
         self._create_arc_data(district_ids, northern_ids, central_ids, southern_ids)
         self._create_recipients(district_ids, northern_ids, central_ids, southern_ids)
         self._create_notification_logs()
-        self._create_hdx_dataset()
 
         self.stdout.write(self.style.SUCCESS("Dummy data created successfully."))
 
@@ -437,21 +435,3 @@ class Command(BaseCommand):
                 },
             )
             self.stdout.write(f"  Notification log: {recipient.email}")
-
-    # ------------------------------------------------------------------
-    # HDX dataset stub
-    # ------------------------------------------------------------------
-
-    def _create_hdx_dataset(self) -> None:
-        admin_user = User.objects.filter(email="admin@example.com").first()
-        HdxDataset.objects.get_or_create(
-            dataset_name="Malawi Administrative Boundaries",
-            defaults={
-                "hdx_url": "https://data.humdata.org/dataset/cod-ab-mwi",
-                "description": "OCHA COD administrative boundaries for Malawi (levels 0–3).",
-                "file_type": "geojson",
-                "loaded_by": admin_user,
-                "data": None,
-            },
-        )
-        self.stdout.write("  HDX dataset stub created.")

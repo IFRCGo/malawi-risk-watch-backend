@@ -8,60 +8,68 @@ All queries use offset-based pagination (`offset` / `limit`). The `filters` argu
 
 ---
 
-## HDX map layers
+## Map datasets (HDX district tables and gridded point data)
 
-HDX datasets are stored as CSV files. Fetch by `dataset_name` to retrieve the `file_blob_url` pointing to the CSV in storage.
+One list describes every map dataset; the data itself is a file the client fetches only when the dataset is shown. A client buckets datasets from the list alone:
 
-### List all available datasets
+| `kind` | File | Shows as |
+|---|---|---|
+| `DISTRICT_TABLE` | `file`: CSV, one row per district keyed by `joinColumn` (P-code), one column per metric | District shading; metrics with `valueType: COUNT` can also be bubbles |
+| `GRID_CELLS` | `grids[].file`: GeoJSON per grid, one `Polygon` per cell with properties `value` and `count` | Gridded cells; each grid is a cell shape and size to choose from |
+
+`valueType` says what a metric's values are: `COUNT` (can be sized), `PERCENT` or `INDEX` (a unitless score; shade only). Grid-cell datasets have one metric, whose `column` is `value`. A grid's `sizeKm` is the side of a square with the same area as one cell, for both shapes, so a 2 km hexagon and a 2 km square both cover 4 km² (`cellAreaKm2`). Cells with fewer than `minCount` points are not included.
+
+Titles and labels are served as they are shown; clients do not translate them.
+
+### List all datasets
 
 ```graphql
-query HdxDatasets {
-  hdxDatasets {
+query Datasets {
+  datasets(pagination: { limit: 100 }) {
     totalCount
     results {
       id
-      datasetName
+      key
+      title
       description
-      fileType
-      fileBlobUrl
-      loadedAt
+      sourceUrl
+      kind              # DISTRICT_TABLE | GRID_CELLS
+      dataUpdatedAt
+      file { url }      # DISTRICT_TABLE
+      joinColumn        # DISTRICT_TABLE
+      countLabel        # GRID_CELLS
+      adminArea { pcode }
+      metrics {
+        column
+        label
+        valueType       # COUNT | PERCENT | INDEX
+      }
+      grids {           # GRID_CELLS
+        id
+        shape           # HEXAGON | SQUARE
+        sizeKm
+        cellAreaKm2
+        minCount
+        file { url }
+      }
     }
   }
 }
 ```
 
-### Fetch a specific dataset by name
+Filter with `filters: { kind: GRID_CELLS }`, `filters: { key: { exact: "MWI_ADM2_flood_exposure" } }` or `filters: { search: "flood" }`.
 
-Use the `search` filter (matches `dataset_name` or `description`):
+### Loaded datasets
 
-```graphql
-query HdxDataset($name: String!) {
-  hdxDatasets(filters: { search: $name }) {
-    results {
-      id
-      datasetName
-      fileBlobUrl
-      loadedAt
-    }
-  }
-}
-```
-
-**Variables:**
-```json
-{ "name": "MWI_ADM2_flood_exposure" }
-```
-
-### Available dataset names
-
-| `dataset_name` | Content |
-|---|---|
-| `MWI_ADM2_flood_exposure` | Flood exposure per district at RP 10/50/100/500 years (30cm depth) — use for the risk map layer |
-| `MWI_ADM2_vulnerability` | Vulnerable population counts per district |
-| `MWI_ADM2_demographics` | Total population demographics per district |
-| `MWI_ADM2_access` | Population accessibility to hospitals and education per district |
-| `MWI_ADM2_facilities` | Hospital counts per district |
-| `MWI_ADM2_rural_population` | Rural population breakdown per district |
+| `key` | `kind` | Loaded by |
+|---|---|---|
+| `MWI_ADM2_flood_exposure` | `DISTRICT_TABLE` | `load_hdx_data` |
+| `MWI_ADM2_vulnerability` | `DISTRICT_TABLE` | `load_hdx_data` |
+| `MWI_ADM2_demographics` | `DISTRICT_TABLE` | `load_hdx_data` |
+| `MWI_ADM2_access` | `DISTRICT_TABLE` | `load_hdx_data` |
+| `MWI_ADM2_facilities` | `DISTRICT_TABLE` | `load_hdx_data` |
+| `MWI_ADM2_rural_population` | `DISTRICT_TABLE` | `load_hdx_data` |
+| `phalombe-hfsvi` | `GRID_CELLS` | `load_gridded_layers` (from `apps/pipeline/data/gridded_layers/`) |
 
 ---
 
@@ -240,7 +248,12 @@ query AdminAreas($level: Int!) {
 3. Overlay ARC trigger events
    arcTriggerEvents(status: "sent") → highlight affectedAdminAreas
 
-4. Show vulnerability / exposure context
-   hdxDatasets(search: "MWI_ADM2_flood_exposure") → download CSV from fileBlobUrl
-   → join on ADM2_PCODE ↔ adminArea.pcode
+4. Offer context layers
+   datasets → bucket by kind (district shading, bubbles for COUNT metrics, gridded cells)
+
+5. Show a district metric when chosen
+   download the dataset's file.url (CSV) → join joinColumn ↔ adminArea.pcode → colour by the metric's column
+
+6. Show gridded point data when chosen
+   download the chosen grid's file.url (GeoJSON) → draw cells, colour by value
 ```

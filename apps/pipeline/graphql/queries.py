@@ -6,27 +6,27 @@ from .filters import (
     ArcIngestionRunFilter,
     ArcRainfallObservationFilter,
     ArcTriggerEventFilter,
+    DatasetFilter,
     FloodForecastFileFilter,
     FloodForecastImpactFilter,
-    HdxDatasetFilter,
     JbaIngestionRunFilter,
 )
 from .orders import (
     ArcIngestionRunOrder,
     ArcRainfallObservationOrder,
     ArcTriggerEventOrder,
+    DatasetOrder,
     FloodForecastFileOrder,
     FloodForecastImpactOrder,
-    HdxDatasetOrder,
     JbaIngestionRunOrder,
 )
 from .types import (
     ArcIngestionRunType,
     ArcRainfallObservationType,
     ArcTriggerEventType,
+    DatasetType,
     FloodForecastFileType,
     FloodForecastImpactType,
-    HdxDatasetType,
     IngestionRunOffsetPaginated,
     JbaIngestionRunType,
 )
@@ -74,9 +74,9 @@ class Query:
     )
     arc_trigger_event: ArcTriggerEventType = strawberry_django.field()
 
-    # -- HDX datasets
-    hdx_datasets: OffsetPaginated[HdxDatasetType] = strawberry_django.offset_paginated(
-        filters=HdxDatasetFilter,
-        order=HdxDatasetOrder,
+    # -- Map datasets (district tables and grid cells); files are fetched by clients on demand
+    datasets: OffsetPaginated[DatasetType] = strawberry_django.offset_paginated(
+        filters=DatasetFilter,
+        order=DatasetOrder,
     )
-    hdx_dataset: HdxDatasetType = strawberry_django.field()
+    dataset: DatasetType = strawberry_django.field()

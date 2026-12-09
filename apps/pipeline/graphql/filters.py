@@ -6,9 +6,10 @@ from apps.pipeline.models import (
     ArcIngestionRun,
     ArcRainfallObservation,
     ArcTriggerEvent,
+    Dataset,
+    DatasetKind,
     FloodForecastFile,
     FloodForecastImpact,
-    HdxDataset,
     IngestionStatus,
     JbaIngestionRun,
 )
@@ -60,11 +61,12 @@ class ArcTriggerEventFilter:
     trigger_date: strawberry.auto
 
 
-@strawberry_django.filters.filter(HdxDataset, lookups=True)
-class HdxDatasetFilter:
+@strawberry_django.filters.filter(Dataset, lookups=True)
+class DatasetFilter:
     id: strawberry.ID | None = strawberry.UNSET
-    file_type: str | None = strawberry.UNSET
+    key: str | None = strawberry.UNSET
+    kind: DatasetKind | None = strawberry.UNSET
 
     @strawberry_django.filter_field
     def search(self, value: str, prefix: str) -> Q:
-        return Q(dataset_name__icontains=value) | Q(description__icontains=value)
+        return Q(title__icontains=value) | Q(description__icontains=value)

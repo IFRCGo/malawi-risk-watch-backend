@@ -44,7 +44,6 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     # reverse relation type hints
     reviewed_trigger_events: typing.ClassVar[RelatedManager["apps.pipeline.models.ArcTriggerEvent"]]  # type: ignore[name-defined]  # noqa: F821
-    loaded_datasets: typing.ClassVar[RelatedManager["apps.pipeline.models.HdxDataset"]]  # type: ignore[name-defined]  # noqa: F821
     added_recipients: typing.ClassVar[RelatedManager["apps.notifications.models.NotificationRecipient"]]  # type: ignore[name-defined]  # noqa: F821
 
     class Meta:  # type: ignore[reportIncompatibleVariableOverride]

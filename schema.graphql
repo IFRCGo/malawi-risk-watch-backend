@@ -85,11 +85,25 @@ type AppEnumCollection {
   UserRole: [AppEnumCollectionUserRole!]!
   IngestionStatus: [AppEnumCollectionIngestionStatus!]!
   TriggerEventStatus: [AppEnumCollectionTriggerEventStatus!]!
-  HdxFileType: [AppEnumCollectionHdxFileType!]!
+  DatasetKind: [AppEnumCollectionDatasetKind!]!
+  DatasetValueType: [AppEnumCollectionDatasetValueType!]!
+  GridShape: [AppEnumCollectionGridShape!]!
   NotificationStatus: [AppEnumCollectionNotificationStatus!]!
 }
 
-type AppEnumCollectionHdxFileType {
+type AppEnumCollectionDatasetKind {
+  key: String!
+  label: String!
+  value: String!
+}
+
+type AppEnumCollectionDatasetValueType {
+  key: String!
+  label: String!
+  value: String!
+}
+
+type AppEnumCollectionGridShape {
   key: String!
   label: String!
   value: String!
@@ -152,7 +166,7 @@ type ArcIngestionRunType {
   status: String!
   rowsExpected: Int
   rowsProcessed: Int
-  sourceCsv: DjangoFileType
+  sourceCsv: FileType
   errorLog: JSON
   startedAt: DateTime!
   completedAt: DateTime
@@ -277,6 +291,140 @@ type ArcTriggerEventTypeOffsetPaginated {
   results: [ArcTriggerEventType!]!
 }
 
+"""
+A map dataset, described well enough that clients can offer it without fetching it.
+
+The list of datasets carries what each one is and how its values read. The
+data itself is a file fetched only when the dataset is shown:
+
+- district table: one CSV, a row per district keyed by ``join_column``, a
+  column per metric (``load_hdx_data``);
+- grid cells: one GeoJSON per grid, a polygon per cell with the metric's
+  value and the cell's point ``count`` (``load_gridded_layers``).
+"""
+input DatasetFilter {
+  id: ID
+
+  """Stable identifier set by the loader."""
+  key: String
+  kind: DatasetKind
+  AND: DatasetFilter
+  OR: DatasetFilter
+  NOT: DatasetFilter
+  DISTINCT: Boolean
+  search: String
+}
+
+"""
+One binning of a grid-cells dataset: a cell shape and size, with its own file.
+
+``size_km`` is the side of a square with the same area as one cell, for both
+shapes, so a 2 km hexagon and a 2 km square both cover 4 km².
+"""
+type DatasetGridType {
+  id: ID!
+  shape: GridShape!
+
+  """Side of a square with the same area as one cell."""
+  sizeKm: Float!
+
+  """Cells with fewer points than this were dropped."""
+  minCount: Int!
+
+  """Points counted in the kept cells."""
+  count: Int!
+
+  """Points in cells below the minimum."""
+  suppressedCount: Int!
+
+  """GeoJSON, a polygon per cell."""
+  file: FileType!
+
+  """Area of one cell (size_km squared)."""
+  cellAreaKm2: Float!
+}
+
+enum DatasetKind {
+  DISTRICT_TABLE
+  GRID_CELLS
+}
+
+"""
+One value a dataset offers: a CSV column, or the ``value`` of every grid cell.
+"""
+type DatasetMetricType {
+  id: ID!
+
+  """CSV column, or the GeoJSON property for grid cells."""
+  column: String!
+  label: String!
+  valueType: DatasetValueType!
+}
+
+input DatasetOrder @oneOf {
+  title: Ordering
+  dataUpdatedAt: Ordering
+}
+
+"""
+A map dataset, described well enough that clients can offer it without fetching it.
+
+The list of datasets carries what each one is and how its values read. The
+data itself is a file fetched only when the dataset is shown:
+
+- district table: one CSV, a row per district keyed by ``join_column``, a
+  column per metric (``load_hdx_data``);
+- grid cells: one GeoJSON per grid, a polygon per cell with the metric's
+  value and the cell's point ``count`` (``load_gridded_layers``).
+"""
+type DatasetType {
+  id: ID!
+
+  """Stable identifier set by the loader."""
+  key: String!
+  title: String!
+  description: String!
+
+  """Where the data comes from, e.g. its HDX page."""
+  sourceUrl: String!
+  kind: DatasetKind!
+
+  """District tables: the CSV."""
+  file: FileType
+
+  """District tables: column holding the district P-code."""
+  joinColumn: String!
+
+  """Grid cells: what a cell's count counts, e.g. 'Households'."""
+  countLabel: String!
+
+  """Grid cells: area the points were clipped to."""
+  adminArea: AdminAreaType
+
+  """
+  When the data was produced (grid cells) or last loaded (district tables).
+  """
+  dataUpdatedAt: DateTime!
+  metrics: [DatasetMetricType!]!
+  grids: [DatasetGridType!]!
+}
+
+type DatasetTypeOffsetPaginated {
+  pageInfo: OffsetPaginationInfo!
+
+  """Total count of existing results."""
+  totalCount: Int!
+
+  """List of paginated results."""
+  results: [DatasetType!]!
+}
+
+enum DatasetValueType {
+  COUNT
+  PERCENT
+  INDEX
+}
+
 """Date (isoformat)"""
 scalar Date
 
@@ -327,10 +475,8 @@ scalar DateTime
 """Decimal (fixed-point)"""
 scalar Decimal
 
-type DjangoFileType {
+type FileType {
   name: String!
-  path: String!
-  size: Int!
   url: String!
 }
 
@@ -374,7 +520,7 @@ type FloodForecastFileType {
   ingestionRunId: ID
   forecastIssueDate: Date!
   forecastTargetDate: Date!
-  tiff: DjangoFileType!
+  tiff: FileType!
   originalFilename: String
   fileSizeBytes: Int
   createdAt: DateTime!
@@ -451,54 +597,9 @@ type FloodForecastImpactTypeOffsetPaginated {
   results: [FloodForecastImpactType!]!
 }
 
-"""
-Reference data manually loaded from HDX.
-
-Small structured data is stored inline in the data JSONB field;
-larger files are stored in Azure Blob and referenced by file_blob_url.
-"""
-input HdxDatasetFilter {
-  id: ID
-  fileType: String
-  AND: HdxDatasetFilter
-  OR: HdxDatasetFilter
-  NOT: HdxDatasetFilter
-  DISTINCT: Boolean
-  search: String
-}
-
-input HdxDatasetOrder @oneOf {
-  datasetName: Ordering
-  loadedAt: Ordering
-}
-
-"""
-Reference data manually loaded from HDX.
-
-Small structured data is stored inline in the data JSONB field;
-larger files are stored in Azure Blob and referenced by file_blob_url.
-"""
-type HdxDatasetType {
-  id: ID!
-  datasetName: String!
-  hdxUrl: String
-  description: String
-  fileType: String!
-  file: DjangoFileType
-  data: JSON
-  loadedById: ID
-  loadedBy: UserType
-  loadedAt: DateTime!
-}
-
-type HdxDatasetTypeOffsetPaginated {
-  pageInfo: OffsetPaginationInfo!
-
-  """Total count of existing results."""
-  totalCount: Int!
-
-  """List of paginated results."""
-  results: [HdxDatasetType!]!
+enum GridShape {
+  HEXAGON
+  SQUARE
 }
 
 enum IngestionStatus {
@@ -571,7 +672,7 @@ type JbaIngestionRunType {
   status: String!
   filesExpected: Int
   filesProcessed: Int
-  csv: DjangoFileType
+  csv: FileType
   errorLog: JSON
   startedAt: DateTime!
   completedAt: DateTime
@@ -628,8 +729,8 @@ type Query {
   arcRainfallObservations(pagination: OffsetPaginationInput, filters: ArcRainfallObservationFilter, order: ArcRainfallObservationOrder): ArcRainfallObservationTypeOffsetPaginated!
   arcTriggerEvents(pagination: OffsetPaginationInput, filters: ArcTriggerEventFilter, order: ArcTriggerEventOrder): ArcTriggerEventTypeOffsetPaginated!
   arcTriggerEvent(id: ID!): ArcTriggerEventType!
-  hdxDatasets(pagination: OffsetPaginationInput, filters: HdxDatasetFilter, order: HdxDatasetOrder): HdxDatasetTypeOffsetPaginated!
-  hdxDataset(id: ID!): HdxDatasetType!
+  datasets(pagination: OffsetPaginationInput, filters: DatasetFilter, order: DatasetOrder): DatasetTypeOffsetPaginated!
+  dataset(id: ID!): DatasetType!
   enums: AppEnumCollection!
 }
 

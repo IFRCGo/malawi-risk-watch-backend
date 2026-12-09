@@ -5,9 +5,9 @@ from apps.pipeline.models import (
     ArcIngestionRun,
     ArcRainfallObservation,
     ArcTriggerEvent,
+    Dataset,
     FloodForecastFile,
     FloodForecastImpact,
-    HdxDataset,
     JbaIngestionRun,
 )
 
@@ -50,7 +50,7 @@ class ArcTriggerEventOrder:
     created_at: strawberry.auto
 
 
-@strawberry_django.order_type(HdxDataset)
-class HdxDatasetOrder:
-    dataset_name: strawberry.auto
-    loaded_at: strawberry.auto
+@strawberry_django.order_type(Dataset)
+class DatasetOrder:
+    title: strawberry.auto
+    data_updated_at: strawberry.auto

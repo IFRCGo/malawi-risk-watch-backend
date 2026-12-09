@@ -3,7 +3,7 @@ import dataclasses
 import strawberry
 
 from apps.notifications.models import NotificationStatus
-from apps.pipeline.models import HdxFileType, IngestionStatus, TriggerEventStatus
+from apps.pipeline.models import DatasetKind, DatasetValueType, GridShape, IngestionStatus, TriggerEventStatus
 from apps.users.models import UserRole
 
 # TextChoices enums exposed via the enums query.
@@ -12,7 +12,9 @@ ENUM_TO_STRAWBERRY_ENUMS: list[type] = [
     UserRole,
     IngestionStatus,
     TriggerEventStatus,
-    HdxFileType,
+    DatasetKind,
+    DatasetValueType,
+    GridShape,
     NotificationStatus,
 ]
 
