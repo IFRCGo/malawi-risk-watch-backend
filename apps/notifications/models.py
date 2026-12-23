@@ -1,6 +1,5 @@
 import typing
 
-from django.contrib.postgres.fields import ArrayField
 from django.db import models
 
 
@@ -15,14 +14,17 @@ class NotificationStatus(models.TextChoices):
 class NotificationRecipient(models.Model):
     """Email distribution list managed by MRCS staff via the admin panel.
 
-    admin_area_ids stores the integer PKs of AdminArea rows this recipient
-    is scoped to. updated_at is managed automatically by Django (auto_now=True).
+    admin_areas holds the AdminArea rows this recipient is scoped to.
+    updated_at is managed automatically by Django (auto_now=True).
     """
 
     email = models.EmailField()
     name = models.TextField(null=True, blank=True)
     organization = models.TextField(null=True, blank=True)
-    admin_area_ids = ArrayField(models.IntegerField())
+    admin_areas = models.ManyToManyField(
+        "admin_areas.AdminArea",
+        related_name="notification_recipients",
+    )
     is_active = models.BooleanField(default=True)
     added_by = models.ForeignKey(
         "users.User",

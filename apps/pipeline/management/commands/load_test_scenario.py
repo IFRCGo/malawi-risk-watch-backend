@@ -528,10 +528,11 @@ class Command(BaseCommand):
         for email, name, org, area_ids in specs:
             recipient, created = NotificationRecipient.objects.get_or_create(
                 email=email,
-                defaults={"name": name, "organization": org, "admin_area_ids": area_ids, "is_active": True},
+                defaults={"name": name, "organization": org, "is_active": True},
             )
             recipients.append(recipient)
             if created:
+                recipient.admin_areas.set(area_ids)
                 self.stdout.write(f"  Recipient {email} ({len(area_ids)} districts)")
         return recipients
 
@@ -590,7 +591,7 @@ class Command(BaseCommand):
                 event.review_notes = "Confirmed against JBA forecast and district reports."
                 event.email_sent_at = self._at(run_date, ARC_RUN_TIME, timedelta(hours=10, minutes=1))
                 for recipient in recipients:
-                    if recipient.is_active and set(recipient.admin_area_ids) & set(area_ids):
+                    if recipient.is_active and recipient.admin_areas.filter(pk__in=area_ids).exists():
                         log = NotificationLog.objects.create(
                             trigger_event=event,
                             recipient=recipient,
