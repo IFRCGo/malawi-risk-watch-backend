@@ -133,7 +133,7 @@ PENDING_REVIEW  →  CONFIRMED  →  SENT
 
 On confirmation the Celery task (`send_arc_trigger_notifications`) runs:
 
-1. Queries `NotificationRecipient` where `admin_area_ids` **overlaps** `ArcTriggerEvent.affected_admin_areas`.
+1. Queries `NotificationRecipient` where `admin_areas` **overlaps** `ArcTriggerEvent.affected_admin_areas`.
 2. Renders an email with: trigger date, affected area count, reviewer name, review notes, and a link to the admin detail page.
 3. Sends to each matched recipient and writes a `NotificationLog` row (unique per event + recipient email).
 4. Updates `ArcTriggerEvent.status` → `SENT` or `SEND_FAILED`.
@@ -143,7 +143,7 @@ On confirmation the Celery task (`send_arc_trigger_notifications`) runs:
 | Field | Notes |
 |---|---|
 | `email` / `name` / `organization` | Contact details |
-| `admin_area_ids` | `ArrayField(IntegerField)` — which districts this person covers |
+| `admin_areas` | M2M → `AdminArea` — which districts this person covers |
 | `is_active` | Inactive recipients are excluded from all sends |
 
 **`NotificationLog`** — immutable audit trail, one row per (event, recipient email) pair.

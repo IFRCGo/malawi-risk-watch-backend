@@ -398,11 +398,12 @@ class Command(BaseCommand):
                 defaults={
                     "name": r["name"],
                     "organization": r["organization"],
-                    "admin_area_ids": r["admin_area_ids"],
                     "is_active": r["email"] != "inactive@example.com",
                     "added_by": admin_user,
                 },
             )
+            if created:
+                obj.admin_areas.set(r["admin_area_ids"])
             action = "Created" if created else "Skipped"
             self.stdout.write(f"  {action} recipient: {obj.email}")
 
@@ -421,8 +422,8 @@ class Command(BaseCommand):
         affected = set(confirmed_event.affected_admin_areas or [])
         recipients = NotificationRecipient.objects.filter(
             is_active=True,
-            admin_area_ids__overlap=list(affected),
-        )
+            admin_areas__in=affected,
+        ).distinct()
 
         for recipient in recipients:
             NotificationLog.objects.get_or_create(

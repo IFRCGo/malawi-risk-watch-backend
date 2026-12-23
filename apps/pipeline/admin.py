@@ -94,7 +94,9 @@ class ArcTriggerEventAdmin(admin.ModelAdmin):
 
         affected = event.affected_admin_areas or []
         recipients = (
-            NotificationRecipient.objects.filter(is_active=True, admin_area_ids__overlap=affected).order_by("name", "email")
+            NotificationRecipient.objects.filter(is_active=True, admin_areas__in=affected)
+            .distinct()
+            .order_by("name", "email")
             if affected
             else NotificationRecipient.objects.none()
         )

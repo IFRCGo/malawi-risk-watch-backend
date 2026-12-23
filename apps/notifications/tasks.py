@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 def send_arc_trigger_notifications(trigger_event_id: int) -> None:
     """Send notification emails to all recipients scoped to the affected admin areas.
 
-    For each recipient whose admin_area_ids overlaps with the event's affected_admin_areas:
+    For each recipient whose admin_areas overlap with the event's affected_admin_areas:
       - Render the HTML email template
       - Send the email
       - Log the result in NotificationLog (unique per trigger_event + recipient_email)
@@ -34,8 +34,8 @@ def send_arc_trigger_notifications(trigger_event_id: int) -> None:
 
     recipients = NotificationRecipient.objects.filter(
         is_active=True,
-        admin_area_ids__overlap=affected_areas,
-    )
+        admin_areas__in=affected_areas,
+    ).distinct()
 
     if not recipients.exists():
         logger.info("No active recipients for trigger event %s — marking as sent", trigger_event_id)
