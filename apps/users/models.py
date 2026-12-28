@@ -51,6 +51,22 @@ class User(AbstractBaseUser, PermissionsMixin):
         verbose_name_plural = "Users"
         ordering = ["email"]
 
+    def _normalize_go_user_id(self) -> None:
+        # A blank go_user_id means "unset"; store NULL so the unique
+        # constraint allows many users without one (admin saves "" otherwise).
+        if not self.go_user_id:
+            self.go_user_id = None
+
+    @typing.override
+    def clean(self) -> None:
+        super().clean()
+        self._normalize_go_user_id()
+
+    @typing.override
+    def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
+        self._normalize_go_user_id()
+        super().save(*args, **kwargs)
+
     @typing.override
     def __str__(self) -> str:
         return f"{self.name or self.email}"
