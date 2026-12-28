@@ -3,8 +3,6 @@ import typing
 from strawberry.permission import BasePermission
 from strawberry.types import Info
 
-from apps.users.models import UserRole
-
 
 class IsAuthenticated(BasePermission):
     message = "User is not authenticated."
@@ -23,7 +21,7 @@ class IsReviewerOrAbove(BasePermission):
         user = info.context.request.user
         if not (user and user.is_authenticated):
             return False
-        return user.role in [UserRole.REVIEWER, UserRole.ADMIN]
+        return user.can_review
 
 
 class IsAdmin(BasePermission):
@@ -34,4 +32,4 @@ class IsAdmin(BasePermission):
         user = info.context.request.user
         if not (user and user.is_authenticated):
             return False
-        return user.role == UserRole.ADMIN
+        return user.is_app_admin

@@ -78,8 +78,21 @@ Created users (password `password123`):
 | Email | Role | Admin access |
 |---|---|---|
 | `admin@example.com` | Admin | Superuser |
-| `reviewer@example.com` | Reviewer | Staff |
+| `reviewer@example.com` | Reviewer | Review events |
 | `viewer@example.com` | Viewer | — |
+
+## Roles
+
+A user's `role` decides what they can do in both the Django admin and GraphQL. Admin login (`is_staff`) follows from the role and cannot be set by hand.
+
+| Role | Admin login | Trigger events | Notification log | Recipients | Users |
+|---|---|---|---|---|---|
+| Viewer | No | — | — | — | — |
+| Reviewer | Yes | View and review | View | — | — |
+| Admin | Yes | View and review | View | Manage | Add and edit, except superusers |
+| Superuser | Yes | Everything | Everything | Everything | Everything |
+
+The permissions behind each role are in `apps/users/backends.py`.
 
 ## Running tests
 

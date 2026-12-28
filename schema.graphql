@@ -749,8 +749,8 @@ local-auth phase only — it will be removed once Go auth is live.
 """
 type UserType {
   id: ID!
-  email: String!
   name: String
+  email: String!
   role: String!
   isActive: Boolean!
   createdAt: DateTime!

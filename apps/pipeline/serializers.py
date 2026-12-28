@@ -23,6 +23,9 @@ class ReviewTriggerEventSerializer(serializers.Serializer):
 
     @typing.override
     def validate(self, attrs: dict) -> dict:
+        if not self.context["request_user"].can_review:
+            raise serializers.ValidationError("You do not have permission to review trigger events.")
+
         event: ArcTriggerEvent = self.context["event"]
         if event.status != TriggerEventStatus.PENDING_REVIEW:
             raise serializers.ValidationError(

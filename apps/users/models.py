@@ -32,7 +32,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     name = models.TextField(null=True, blank=True)
     role = models.CharField(max_length=20, choices=UserRole.choices, default=UserRole.VIEWER)
     is_active = models.BooleanField(default=True)
-    is_staff = models.BooleanField(default=False)  # Django admin access
+    # Django admin access. Derived from role in save(), never set by hand.
+    is_staff = models.BooleanField(default=False, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     # last_login is provided by AbstractBaseUser
 
@@ -51,6 +52,16 @@ class User(AbstractBaseUser, PermissionsMixin):
         verbose_name_plural = "Users"
         ordering = ["email"]
 
+    @property
+    def can_review(self) -> bool:
+        """Whether this user may confirm or reject trigger events."""
+        return self.is_active and (self.is_superuser or self.role in (UserRole.REVIEWER, UserRole.ADMIN))
+
+    @property
+    def is_app_admin(self) -> bool:
+        """Whether this user may manage users and notification recipients."""
+        return self.is_active and (self.is_superuser or self.role == UserRole.ADMIN)
+
     def _normalize_go_user_id(self) -> None:
         # A blank go_user_id means "unset"; store NULL so the unique
         # constraint allows many users without one (admin saves "" otherwise).
@@ -65,6 +76,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     @typing.override
     def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:
         self._normalize_go_user_id()
+        self.is_staff = self.is_superuser or self.role in (UserRole.REVIEWER, UserRole.ADMIN)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and {"role", "is_superuser"} & set(update_fields):
+            kwargs["update_fields"] = {*update_fields, "is_staff"}
         super().save(*args, **kwargs)
 
     @typing.override

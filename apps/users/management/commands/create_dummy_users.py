@@ -31,7 +31,7 @@ class Command(BaseCommand):
         )
         parser.add_argument("--role", type=str, required=True, choices=User.Role.values, help="User role")
         parser.add_argument("--superuser", action="store_true", help="Set is_superuser")
-        parser.add_argument("--staff", action="store_true", help="Set is_staff")
+        parser.add_argument("--staff", action="store_true", help="Ignored: admin access now follows from --role")
 
     @typing.override
     @transaction.atomic
@@ -40,7 +40,6 @@ class Command(BaseCommand):
         user.name = options["name"]
         user.role = options["role"]
         user.is_superuser = options["superuser"]
-        user.is_staff = options["staff"]
         user.is_active = True
         user.password = options["password_hash"]
         user.save()

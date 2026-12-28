@@ -1,6 +1,7 @@
 import typing
 
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.http import HttpRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
@@ -63,6 +64,8 @@ class ArcTriggerEventAdmin(admin.ModelAdmin):
     list_display = ["trigger_date", "status", "review_link", "triggered_admin_areas_count", "reviewed_by", "created_at"]
     list_filter = ["status"]
     ordering = ["-trigger_date"]
+    # Only the review page and the notification task may change these
+    readonly_fields = ["status", "reviewed_by", "reviewed_at", "review_notes", "email_sent_at"]
 
     @admin.display(description="Review")
     def review_link(self, obj: ArcTriggerEvent) -> str:
@@ -88,6 +91,10 @@ class ArcTriggerEventAdmin(admin.ModelAdmin):
         return custom + urls
 
     def review_view(self, request: HttpRequest, pk: int) -> TemplateResponse | HttpResponseRedirect:
+        # admin_view only checks is_staff
+        if not request.user.can_review:  # type: ignore[reportAttributeAccessIssue]
+            raise PermissionDenied
+
         event = get_object_or_404(ArcTriggerEvent, pk=pk)
         changelist_url = reverse("admin:pipeline_arctriggerevent_changelist")
         is_actionable = event.status == TriggerEventStatus.PENDING_REVIEW
