@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from django.apps import apps as django_apps
+from django.contrib.auth.models import Group
 from django.test import Client
 from django.urls import reverse
 
@@ -205,12 +206,50 @@ def test_admin_adds_reviewer_who_can_log_in():
 
 
 def test_admin_cannot_grant_superuser():
-    admin, target = make_user("admin"), make_user("viewer")
+    admin, target = make_user("admin"), make_user("admin")
     url = reverse("admin:users_user_change", args=[target.pk])
-    data = {"email": target.email, "role": "reviewer", "is_active": "on", "is_superuser": "on"}
+    data = {"email": target.email, "name": "Edited", "role": "admin", "is_active": "on", "is_superuser": "on"}
     assert client_for(admin).post(url, data).status_code == 302
     target.refresh_from_db()
-    assert (target.role, target.is_staff, target.is_superuser) == ("reviewer", True, False)
+    assert (target.name, target.is_superuser) == ("Edited", False)
+
+
+@pytest.mark.parametrize(("role", "shown"), [("viewer", False), ("reviewer", False), ("admin", True)])
+def test_superuser_checkbox_shows_only_for_admin_role(role, shown):
+    client = client_for(make_user("admin", is_superuser=True))
+    data = {"email": "new@example.com", "password1": PASSWORD, "password2": PASSWORD, "name": "New", "role": role}
+    assert 'name="is_superuser"' not in client.get(reverse("admin:users_user_add")).content.decode()
+    # Saving a new user opens their edit page
+    page = client.post(reverse("admin:users_user_add"), data, follow=True).content.decode()
+    assert 'name="role"' in page
+    for field in ("is_superuser", "groups", "user_permissions"):
+        assert (f'name="{field}"' in page) is shown
+
+    user = User.objects.get(email="new@example.com")
+    data = {"email": user.email, "role": role, "is_active": "on", "is_superuser": "on"}
+    client.post(reverse("admin:users_user_change", args=[user.pk]), data)
+    user.refresh_from_db()
+    assert user.is_superuser is shown
+
+
+def test_superuser_must_have_admin_role():
+    client = client_for(make_user("admin", is_superuser=True))
+    target = make_user("admin", is_superuser=True)
+    url = reverse("admin:users_user_change", args=[target.pk])
+    data = {"email": target.email, "role": "viewer", "is_active": "on"}
+    assert "must have the Admin role" in client.post(url, {**data, "is_superuser": "on"}).content.decode()
+    assert client.post(url, data).status_code == 302
+    target.refresh_from_db()
+    assert (target.role, target.is_superuser, target.is_staff) == ("viewer", False, False)
+
+
+def test_leftover_permissions_stay_visible_after_demotion():
+    target = make_user("reviewer")
+    target.groups.add(Group.objects.create(name="Extra"))
+    client = client_for(make_user("admin", is_superuser=True))
+    page = client.get(reverse("admin:users_user_change", args=[target.pk])).content.decode()
+    assert 'name="groups"' in page
+    assert 'name="is_superuser"' not in page
 
 
 def test_admin_cannot_take_over_superuser():

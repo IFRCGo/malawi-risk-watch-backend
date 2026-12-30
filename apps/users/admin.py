@@ -29,11 +29,26 @@ class UserAdmin(DjangoQLSearchMixin, BaseUserAdmin):
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Personal info", {"fields": ("name", "go_user_id")}),
-        ("Permissions", {"fields": ("role", "is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
+        ("Permissions", {"fields": ("role", "is_active", "is_superuser", "groups", "user_permissions")}),
         ("Important dates", {"fields": ("last_login", "created_at")}),
     )
     add_fieldsets = ((None, {"classes": ("wide",), "fields": ("email", "password1", "password2", "name", "role")}),)
-    readonly_fields = ["created_at", "is_staff"]
+    readonly_fields = ["created_at"]
+
+    @typing.override
+    def get_fieldsets(self, request: HttpRequest, obj: User | None = None) -> typing.Any:
+        fieldsets = super().get_fieldsets(request, obj)
+        if obj is None or obj.is_superuser or obj.role == User.Role.ADMIN:
+            return fieldsets
+        # Access beyond the role is only for admins. Extra permissions left over
+        # from an earlier role stay visible so they can be removed.
+        hidden = {"is_superuser"}
+        if not (obj.groups.exists() or obj.user_permissions.exists()):
+            hidden |= {"groups", "user_permissions"}
+        return [
+            (title, {**options, "fields": [field for field in options["fields"] if field not in hidden]})
+            for title, options in fieldsets
+        ]
 
     @typing.override
     def get_readonly_fields(self, request: HttpRequest, obj: User | None = None) -> list[str]:

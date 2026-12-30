@@ -90,7 +90,7 @@ A user's `role` decides what they can do in both the Django admin and GraphQL. A
 | Viewer | No | — | — | — | — | — |
 | Reviewer | Yes | View and review | View | — | — | — |
 | Admin | Yes | View and review | View | View | Manage | Add and edit, except superusers |
-| Superuser | Yes | Everything | View | View | Everything | Everything |
+| Superuser (Admin role with superuser status) | Yes | Everything | View | View | Everything | Everything |
 
 Ingestion runs and the notification log are written by the system only, so nobody can add, edit or delete them by hand. An event's status changes only through a review.
 

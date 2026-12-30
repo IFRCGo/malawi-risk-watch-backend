@@ -1,6 +1,7 @@
 import typing
 
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
+from django.core.exceptions import ValidationError
 from django.db import models
 from django_stubs_ext.db.models.manager import RelatedManager
 
@@ -72,6 +73,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     def clean(self) -> None:
         super().clean()
         self._normalize_go_user_id()
+        if self.is_superuser and self.role != UserRole.ADMIN:
+            raise ValidationError("A superuser must have the Admin role. Remove superuser status first to change the role.")
 
     @typing.override
     def save(self, *args: typing.Any, **kwargs: typing.Any) -> None:

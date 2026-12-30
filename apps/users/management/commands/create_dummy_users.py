@@ -2,7 +2,7 @@ import argparse
 import typing
 
 from django.contrib.auth.hashers import identify_hasher
-from django.core.management.base import BaseCommand, CommandParser
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
 
 from apps.users.models import User
@@ -36,6 +36,9 @@ class Command(BaseCommand):
     @typing.override
     @transaction.atomic
     def handle(self, *args: typing.Any, **options: typing.Any):
+        if options["superuser"] and options["role"] != User.Role.ADMIN:
+            raise CommandError("A superuser must have the admin role.")
+
         user, created = User.objects.get_or_create(email=options["email"])
         user.name = options["name"]
         user.role = options["role"]
