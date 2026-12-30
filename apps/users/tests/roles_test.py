@@ -10,7 +10,15 @@ from django.urls import reverse
 
 from apps.admin_areas.models import AdminArea
 from apps.notifications.models import NotificationLog, NotificationRecipient
-from apps.pipeline.models import ArcIngestionRun, ArcTriggerEvent, JbaIngestionRun, TriggerEventStatus
+from apps.pipeline.models import (
+    ArcIngestionRun,
+    ArcRainfallObservation,
+    ArcTriggerEvent,
+    FloodForecastFile,
+    FloodForecastImpact,
+    JbaIngestionRun,
+    TriggerEventStatus,
+)
 from apps.users.models import User
 
 PASSWORD = "a-Str0ng-passphrase"  # noqa: S105
@@ -138,14 +146,17 @@ def test_viewer_cannot_review_even_if_marked_staff(event):
     task.delay.assert_not_called()
 
 
-def test_edit_form_cannot_change_review_fields(event):
-    client = client_for(make_user("admin", is_superuser=True))
+def test_event_page_names_districts_and_links_to_review(event):
+    area = AdminArea.objects.create(name="Mangochi", level=2, pcode="MW301")
+    ArcTriggerEvent.objects.filter(pk=event.pk).update(affected_admin_areas=[area.pk])
     url = reverse("admin:pipeline_arctriggerevent_change", args=[event.pk])
-    data = {"trigger_date": "2026-01-02", "triggered_admin_areas_count": 0, "status": "sent", "review_notes": "x"}
-    assert client.post(url, data).status_code == 302
-    event.refresh_from_db()
-    assert event.trigger_date == date(2026, 1, 2)
-    assert (event.status, event.review_notes) == (TriggerEventStatus.PENDING_REVIEW, None)
+    client = client_for(make_user("reviewer"))
+    page = client.get(url).content.decode()
+    assert "Mangochi" in page
+    assert review_url(event) in page
+
+    ArcTriggerEvent.objects.filter(pk=event.pk).update(status=TriggerEventStatus.REJECTED)
+    assert review_url(event) not in client.get(url).content.decode()
 
 
 # -- System-written records --------------------------------------------------
@@ -162,9 +173,16 @@ def log(event) -> NotificationLog:
     )
 
 
-def test_nobody_edits_runs_or_logs_by_hand(log):
+def test_nobody_edits_system_records_by_hand(log, event):
+    area = AdminArea.objects.create(name="Mangochi", level=2, pcode="MW301")
+    day = date(2026, 1, 2)
+    forecast = {"forecast_issue_date": day, "forecast_target_date": day}
     records = [
         log,
+        event,
+        ArcRainfallObservation.objects.create(observation_date=day, admin_area=area, cell_trigger=False),
+        FloodForecastFile.objects.create(**forecast),
+        FloodForecastImpact.objects.create(admin_area=area, **forecast),
         ArcIngestionRun.objects.create(run_date=date(2026, 1, 2)),
         JbaIngestionRun.objects.create(run_date=date(2026, 1, 2)),
     ]
@@ -283,7 +301,7 @@ def test_added_by_is_always_the_logged_in_admin():
     area = AdminArea.objects.create(name="Mangochi", level=2, pcode="MW301")
     add_url = reverse("admin:notifications_notificationrecipient_add")
     data = {"email": "r@example.com", "admin_areas": [area.pk], "is_active": "on", "added_by": second.pk}
-    assert 'name="added_by"' not in client_for(first).get(add_url).content.decode()
+    assert "Added by" not in client_for(first).get(add_url).content.decode()
     assert client_for(first).post(add_url, data).status_code == 302
     recipient = NotificationRecipient.objects.get()
     assert recipient.added_by == first
@@ -293,6 +311,52 @@ def test_added_by_is_always_the_logged_in_admin():
     assert client_for(second).post(change_url, {**data, "name": "Edited"}).status_code == 302
     recipient.refresh_from_db()
     assert (recipient.name, recipient.added_by) == ("Edited", first)
+
+
+def test_recipients_take_districts_only():
+    region = AdminArea.objects.create(name="Southern", level=1, pcode="MW3")
+    district = AdminArea.objects.create(name="Mangochi", level=2, pcode="MW301")
+    client = client_for(make_user("admin"))
+    picker = {"app_label": "notifications", "model_name": "notificationrecipient", "field_name": "admin_areas"}
+    results = client.get(reverse("admin:autocomplete"), picker).json()["results"]
+    assert [result["id"] for result in results] == [str(district.pk)]
+
+    data = {"email": "r@example.com", "admin_areas": [region.pk], "is_active": "on"}
+    assert client.post(reverse("admin:notifications_notificationrecipient_add"), data).status_code == 200
+    assert not NotificationRecipient.objects.exists()
+
+
+def test_emails_are_unique_ignoring_case():
+    district = AdminArea.objects.create(name="Mangochi", level=2, pcode="MW301")
+    NotificationRecipient.objects.create(email="r@example.com")
+    make_user("viewer", name="V")
+    User.objects.filter(name="V").update(email="v@example.com")
+    client = client_for(make_user("admin"))
+    recipient = {"email": "R@example.com", "admin_areas": [district.pk], "is_active": "on"}
+    user = {"email": "V@example.com", "password1": PASSWORD, "password2": PASSWORD, "role": "viewer"}
+    for page, data in (("notifications_notificationrecipient", recipient), ("users_user", user)):
+        assert "already exists" in client.post(reverse(f"admin:{page}_add"), data).content.decode()
+
+
+def test_last_login_cannot_be_edited():
+    target = make_user("reviewer")
+    data = {
+        "email": target.email,
+        "role": "reviewer",
+        "is_active": "on",
+        "last_login_0": "2020-01-01",
+        "last_login_1": "0:00",
+    }
+    client_for(make_user("admin")).post(reverse("admin:users_user_change", args=[target.pk]), data)
+    target.refresh_from_db()
+    assert target.last_login is None
+
+
+@pytest.mark.parametrize(("password", "explained"), [(PASSWORD, True), ("wrong", False)])
+def test_viewer_is_told_why_login_fails(password, explained):
+    viewer = make_user("viewer")
+    page = Client().post(reverse("admin:login"), {"username": viewer.email, "password": password}).content.decode()
+    assert ("does not have access to this panel" in page) is explained
 
 
 def test_admin_manages_recipients():

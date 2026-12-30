@@ -33,7 +33,7 @@ class UserAdmin(DjangoQLSearchMixin, BaseUserAdmin):
         ("Important dates", {"fields": ("last_login", "created_at")}),
     )
     add_fieldsets = ((None, {"classes": ("wide",), "fields": ("email", "password1", "password2", "name", "role")}),)
-    readonly_fields = ["created_at"]
+    readonly_fields = ["created_at", "last_login"]
 
     @typing.override
     def get_fieldsets(self, request: HttpRequest, obj: User | None = None) -> typing.Any:

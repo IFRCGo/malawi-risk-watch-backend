@@ -19,6 +19,11 @@ class NotificationRecipientAdmin(admin.ModelAdmin):
     readonly_fields = ["added_by"]
 
     @typing.override
+    def get_fields(self, request: HttpRequest, obj: NotificationRecipient | None = None) -> typing.Any:
+        fields = super().get_fields(request, obj)
+        return fields if obj else [field for field in fields if field != "added_by"]
+
+    @typing.override
     def get_queryset(self, request: HttpRequest) -> QuerySet[NotificationRecipient]:
         # Boundary polygons are large and never shown here, so leave them out of the prefetch.
         areas = AdminArea.objects.defer("geometry")

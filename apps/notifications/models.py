@@ -1,5 +1,6 @@
 import typing
 
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -24,6 +25,8 @@ class NotificationRecipient(models.Model):
     admin_areas = models.ManyToManyField(
         "admin_areas.AdminArea",
         related_name="notification_recipients",
+        # Events list districts, so a region or country would never match
+        limit_choices_to={"level": 2},
     )
     is_active = models.BooleanField(default=True)
     added_by = models.ForeignKey(
@@ -44,6 +47,12 @@ class NotificationRecipient(models.Model):
     @typing.override
     def __str__(self) -> str:
         return f"{self.name or self.email}"
+
+    @typing.override
+    def clean(self) -> None:
+        super().clean()
+        if NotificationRecipient.objects.filter(email__iexact=self.email).exclude(pk=self.pk).exists():
+            raise ValidationError("A recipient with this email already exists.")
 
 
 class NotificationLog(models.Model):

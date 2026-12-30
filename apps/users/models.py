@@ -73,6 +73,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     def clean(self) -> None:
         super().clean()
         self._normalize_go_user_id()
+        if User.objects.filter(email__iexact=self.email).exclude(email=self.email).exclude(pk=self.pk).exists():
+            raise ValidationError("A user with this email already exists, with different capital letters.")
         if self.is_superuser and self.role != UserRole.ADMIN:
             raise ValidationError("A superuser must have the Admin role. Remove superuser status first to change the role.")
 

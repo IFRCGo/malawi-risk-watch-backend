@@ -10,6 +10,7 @@ from django.utils.html import format_html
 from djangoql.admin import DjangoQLSearchMixin
 from djangoql.schema import DjangoQLSchema
 
+from apps.admin_areas.models import AdminArea
 from apps.notifications.models import NotificationRecipient
 from apps.pipeline.serializers import ReviewTriggerEventSerializer
 from utils.admin import ReadOnlyAdminMixin
@@ -43,13 +44,13 @@ class JbaIngestionRunAdmin(ReadOnlyAdminMixin, DjangoQLSearchMixin, admin.ModelA
 
 
 @admin.register(FloodForecastFile)
-class FloodForecastFileAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+class FloodForecastFileAdmin(ReadOnlyAdminMixin, DjangoQLSearchMixin, admin.ModelAdmin):
     list_display = ["forecast_issue_date", "forecast_target_date", "ingestion_run", "created_at"]
     ordering = ["-forecast_issue_date"]
 
 
 @admin.register(FloodForecastImpact)
-class FloodForecastImpactAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+class FloodForecastImpactAdmin(ReadOnlyAdminMixin, DjangoQLSearchMixin, admin.ModelAdmin):
     list_display = ["forecast_issue_date", "forecast_target_date", "admin_area", "band_5_mean"]
     ordering = ["-forecast_issue_date"]
 
@@ -63,26 +64,40 @@ class ArcIngestionRunAdmin(ReadOnlyAdminMixin, DjangoQLSearchMixin, admin.ModelA
 
 
 @admin.register(ArcRainfallObservation)
-class ArcRainfallObservationAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+class ArcRainfallObservationAdmin(ReadOnlyAdminMixin, DjangoQLSearchMixin, admin.ModelAdmin):
     list_display = ["observation_date", "admin_area", "rainfall", "cell_trigger", "ingested_at"]
     list_filter = ["cell_trigger"]
     ordering = ["-observation_date"]
 
 
 @admin.register(ArcTriggerEvent)
-class ArcTriggerEventAdmin(admin.ModelAdmin):
+class ArcTriggerEventAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    """Read-only: an event changes only through the review page and the notification task."""
+
     list_display = ["trigger_date", "status", "review_link", "triggered_admin_areas_count", "reviewed_by", "created_at"]
     list_filter = ["status"]
     ordering = ["-trigger_date"]
-    # Only the review page and the notification task may change these
-    readonly_fields = ["status", "reviewed_by", "reviewed_by_name", "reviewed_at", "review_notes", "email_sent_at"]
 
     @typing.override
     def get_fields(self, request: HttpRequest, obj: ArcTriggerEvent | None = None) -> list[typing.Any]:
         # Django links related records even when the user would get a 403
         can_view_users = request.user.has_perm("users.view_user")  # type: ignore[reportAttributeAccessIssue]
-        hidden = "reviewed_by_name" if can_view_users else "reviewed_by"
-        return [field for field in super().get_fields(request, obj) if field != hidden]
+        return [
+            "trigger_date",
+            "status",
+            "review_link",
+            "affected_districts",
+            "reviewed_by" if can_view_users else "reviewed_by_name",
+            "reviewed_at",
+            "review_notes",
+            "email_sent_at",
+            "created_at",
+        ]
+
+    @admin.display(description="Affected districts", empty_value="-")
+    def affected_districts(self, obj: ArcTriggerEvent) -> str:
+        areas = AdminArea.objects.filter(pk__in=obj.affected_admin_areas or [])
+        return ", ".join(areas.order_by("name").values_list("name", flat=True))
 
     @admin.display(description="Reviewed by", empty_value="-")
     def reviewed_by_name(self, obj: ArcTriggerEvent) -> str | None:

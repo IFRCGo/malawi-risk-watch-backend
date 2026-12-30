@@ -6,10 +6,12 @@ from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 from health_check.views import HealthCheckView
 
+from apps.users.forms import AdminLoginForm
 from main.graphql.schema import CustomAsyncGraphQLView
 from main.graphql.schema import schema as graphql_schema
 
 admin.site.site_header = "MRCS DRM Admin"
+admin.site.login_form = AdminLoginForm
 
 base_graphql_kwargs = dict(
     schema=graphql_schema,
