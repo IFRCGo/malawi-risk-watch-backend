@@ -85,12 +85,14 @@ Created users (password `password123`):
 
 A user's `role` decides what they can do in both the Django admin and GraphQL. Admin login (`is_staff`) follows from the role and cannot be set by hand.
 
-| Role | Admin login | Trigger events | Notification log | Recipients | Users |
-|---|---|---|---|---|---|
-| Viewer | No | — | — | — | — |
-| Reviewer | Yes | View and review | View | — | — |
-| Admin | Yes | View and review | View | Manage | Add and edit, except superusers |
-| Superuser | Yes | Everything | Everything | Everything | Everything |
+| Role | Admin login | Trigger events | Notification log | Ingestion runs | Recipients | Users |
+|---|---|---|---|---|---|---|
+| Viewer | No | — | — | — | — | — |
+| Reviewer | Yes | View and review | View | — | — | — |
+| Admin | Yes | View and review | View | View | Manage | Add and edit, except superusers |
+| Superuser | Yes | Everything | View | View | Everything | Everything |
+
+Ingestion runs and the notification log are written by the system only, so nobody can add, edit or delete them by hand. An event's status changes only through a review.
 
 The permissions behind each role are in `apps/users/backends.py`.
 

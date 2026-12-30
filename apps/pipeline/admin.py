@@ -8,9 +8,11 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils.html import format_html
 from djangoql.admin import DjangoQLSearchMixin
+from djangoql.schema import DjangoQLSchema
 
 from apps.notifications.models import NotificationRecipient
 from apps.pipeline.serializers import ReviewTriggerEventSerializer
+from utils.admin import ReadOnlyAdminMixin
 
 from .models import (
     ArcIngestionRun,
@@ -26,8 +28,15 @@ from .models import (
 )
 
 
+class IngestionRunQLSchema(DjangoQLSchema):
+    """Stops searches from reaching users through the ingested districts."""
+
+    include = (JbaIngestionRun, ArcIngestionRun)
+
+
 @admin.register(JbaIngestionRun)
-class JbaIngestionRunAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+class JbaIngestionRunAdmin(ReadOnlyAdminMixin, DjangoQLSearchMixin, admin.ModelAdmin):
+    djangoql_schema = IngestionRunQLSchema
     list_display = ["run_date", "status", "files_expected", "files_processed", "started_at"]
     list_filter = ["status"]
     ordering = ["-run_date"]
@@ -46,7 +55,8 @@ class FloodForecastImpactAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
 
 
 @admin.register(ArcIngestionRun)
-class ArcIngestionRunAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+class ArcIngestionRunAdmin(ReadOnlyAdminMixin, DjangoQLSearchMixin, admin.ModelAdmin):
+    djangoql_schema = IngestionRunQLSchema
     list_display = ["run_date", "status", "rows_expected", "rows_processed", "started_at"]
     list_filter = ["status"]
     ordering = ["-run_date"]
@@ -65,7 +75,18 @@ class ArcTriggerEventAdmin(admin.ModelAdmin):
     list_filter = ["status"]
     ordering = ["-trigger_date"]
     # Only the review page and the notification task may change these
-    readonly_fields = ["status", "reviewed_by", "reviewed_at", "review_notes", "email_sent_at"]
+    readonly_fields = ["status", "reviewed_by", "reviewed_by_name", "reviewed_at", "review_notes", "email_sent_at"]
+
+    @typing.override
+    def get_fields(self, request: HttpRequest, obj: ArcTriggerEvent | None = None) -> list[typing.Any]:
+        # Django links related records even when the user would get a 403
+        can_view_users = request.user.has_perm("users.view_user")  # type: ignore[reportAttributeAccessIssue]
+        hidden = "reviewed_by_name" if can_view_users else "reviewed_by"
+        return [field for field in super().get_fields(request, obj) if field != hidden]
+
+    @admin.display(description="Reviewed by", empty_value="-")
+    def reviewed_by_name(self, obj: ArcTriggerEvent) -> str | None:
+        return str(obj.reviewed_by) if obj.reviewed_by else None
 
     @admin.display(description="Review")
     def review_link(self, obj: ArcTriggerEvent) -> str:

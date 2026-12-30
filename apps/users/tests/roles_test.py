@@ -7,8 +7,9 @@ from django.apps import apps as django_apps
 from django.test import Client
 from django.urls import reverse
 
-from apps.notifications.models import NotificationRecipient
-from apps.pipeline.models import ArcTriggerEvent, TriggerEventStatus
+from apps.admin_areas.models import AdminArea
+from apps.notifications.models import NotificationLog, NotificationRecipient
+from apps.pipeline.models import ArcIngestionRun, ArcTriggerEvent, JbaIngestionRun, TriggerEventStatus
 from apps.users.models import User
 
 PASSWORD = "a-Str0ng-passphrase"  # noqa: S105
@@ -82,19 +83,21 @@ def test_migration_syncs_existing_users():
 
 
 @pytest.mark.parametrize(
-    ("role", "superuser", "events", "logs", "recipients", "users"),
+    ("role", "superuser", "events", "logs", "runs", "recipients", "users"),
     [
-        ("viewer", False, 302, 302, 302, 302),
-        ("reviewer", False, 200, 200, 403, 403),
-        ("admin", False, 200, 200, 200, 200),
-        ("viewer", True, 200, 200, 200, 200),
+        ("viewer", False, 302, 302, 302, 302, 302),
+        ("reviewer", False, 200, 200, 403, 403, 403),
+        ("admin", False, 200, 200, 200, 200, 200),
+        ("viewer", True, 200, 200, 200, 200, 200),
     ],
 )
-def test_admin_pages_by_role(role, superuser, events, logs, recipients, users):
+def test_admin_pages_by_role(role, superuser, events, logs, runs, recipients, users):
     client = client_for(make_user(role, is_superuser=superuser))
     expected = {
         "pipeline_arctriggerevent": events,
         "notifications_notificationlog": logs,
+        "pipeline_arcingestionrun": runs,
+        "pipeline_jbaingestionrun": runs,
         "notifications_notificationrecipient": recipients,
         "users_user": users,
     }
@@ -144,6 +147,51 @@ def test_edit_form_cannot_change_review_fields(event):
     assert (event.status, event.review_notes) == (TriggerEventStatus.PENDING_REVIEW, None)
 
 
+# -- System-written records --------------------------------------------------
+
+
+@pytest.fixture
+def log(event) -> NotificationLog:
+    recipient = NotificationRecipient.objects.create(email="r@example.com", name="Rec Ipient")
+    return NotificationLog.objects.create(
+        trigger_event=event,
+        recipient=recipient,
+        recipient_email=recipient.email,
+        status=NotificationLog.Status.SENT,
+    )
+
+
+def test_nobody_edits_runs_or_logs_by_hand(log):
+    records = [
+        log,
+        ArcIngestionRun.objects.create(run_date=date(2026, 1, 2)),
+        JbaIngestionRun.objects.create(run_date=date(2026, 1, 2)),
+    ]
+    client = client_for(make_user("admin", is_superuser=True))
+    for record in records:
+        name = f"admin:{record._meta.app_label}_{record._meta.model_name}"
+        assert client.get(reverse(f"{name}_change", args=[record.pk])).status_code == 200
+        assert client.post(reverse(f"{name}_change", args=[record.pk]), {"status": "failed"}).status_code == 403
+        assert client.post(reverse(f"{name}_delete", args=[record.pk]), {"post": "yes"}).status_code == 403
+        assert client.get(reverse(f"{name}_add")).status_code == 403
+
+
+@pytest.mark.parametrize(("role", "linked"), [("reviewer", False), ("admin", True)])
+def test_related_records_link_only_if_viewable(log, event, role, linked):
+    reviewer = make_user("reviewer", name="Rita")
+    ArcTriggerEvent.objects.filter(pk=event.pk).update(reviewed_by=reviewer)
+    client = client_for(make_user(role))
+
+    log_page = client.get(reverse("admin:notifications_notificationlog_change", args=[log.pk])).content.decode()
+    recipient_url = reverse("admin:notifications_notificationrecipient_change", args=[log.recipient_id])
+    assert "Rec Ipient" in log_page
+    assert (recipient_url in log_page) is linked
+
+    event_page = client.get(reverse("admin:pipeline_arctriggerevent_change", args=[event.pk])).content.decode()
+    assert "Rita" in event_page
+    assert (reverse("admin:users_user_change", args=[reviewer.pk]) in event_page) is linked
+
+
 # -- Managing users and recipients ------------------------------------------
 
 
@@ -180,6 +228,8 @@ def test_admin_cannot_take_over_superuser():
     ("page", "query"),
     [
         ("users_user", 'password startswith "pbkdf2"'),
+        ("pipeline_arcingestionrun", "observations.id > 0"),
+        ("pipeline_jbaingestionrun", "impacts.id > 0"),
         ("admin_areas_adminarea", 'notification_recipients.added_by.password startswith "pbkdf2"'),
     ],
 )
@@ -187,6 +237,23 @@ def test_search_cannot_reach_password_hashes(page, query):
     client = client_for(make_user("admin"))
     response = client.get(reverse(f"admin:{page}_changelist"), {"q": query, "q-l": "on"})
     assert "Unknown field" in response.content.decode()
+
+
+def test_added_by_is_always_the_logged_in_admin():
+    first, second = make_user("admin"), make_user("admin")
+    area = AdminArea.objects.create(name="Mangochi", level=2, pcode="MW301")
+    add_url = reverse("admin:notifications_notificationrecipient_add")
+    data = {"email": "r@example.com", "admin_areas": [area.pk], "is_active": "on", "added_by": second.pk}
+    assert 'name="added_by"' not in client_for(first).get(add_url).content.decode()
+    assert client_for(first).post(add_url, data).status_code == 302
+    recipient = NotificationRecipient.objects.get()
+    assert recipient.added_by == first
+
+    # A later edit by someone else keeps the original admin
+    change_url = reverse("admin:notifications_notificationrecipient_change", args=[recipient.pk])
+    assert client_for(second).post(change_url, {**data, "name": "Edited"}).status_code == 302
+    recipient.refresh_from_db()
+    assert (recipient.name, recipient.added_by) == ("Edited", first)
 
 
 def test_admin_manages_recipients():

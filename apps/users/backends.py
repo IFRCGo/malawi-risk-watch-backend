@@ -20,6 +20,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         "notifications.add_notificationrecipient",
         "notifications.change_notificationrecipient",
         "notifications.delete_notificationrecipient",
+        "pipeline.view_arcingestionrun",
+        "pipeline.view_jbaingestionrun",
         # Needed by the recipient form's admin area picker
         "admin_areas.view_adminarea",
         # No delete: deactivate users instead, so reviews keep their reviewer
